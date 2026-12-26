@@ -54,6 +54,8 @@ export interface Hole {
   depth: number | null
   /** Senkdurchmesser, 0 = keine Senkung */
   countersink: number
+  /** Eigener Name, z. B. „Regalböden links“; in einer Reihe bei allen Löchern gleich */
+  label?: string
   row?: Row
 }
 

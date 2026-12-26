@@ -1,6 +1,7 @@
 import { hardware, positions } from '../model/lists'
 import { analyseScrew, screwLabel } from '../model/screws'
 import { faceFrame, sawSetting } from '../model/geometry'
+import { holeGroups } from '../model/rows'
 import { boresOf, glueJoints, type Bore } from '../model/joints'
 import type { EndCut, Face, WoodPart } from '../model/types'
 import { useStore } from '../store'
@@ -20,13 +21,13 @@ const shape = ({ start, end }: { start: EndCut; end: EndCut }) => {
   return [m && (b ? `Gehrung ${m}` : m), b && (m ? `Neigung ${b}` : b)].filter(Boolean).join(', ') || '–'
 }
 
-interface DrillLine { face: Face; u: number; v: number; d: number; depth: number | null; countersink: number; dowel: boolean; slanted: boolean; rowKey?: string }
+interface DrillLine { face: Face; u: number; v: number; d: number; depth: number | null; countersink: number; purpose: string; slanted: boolean; rowKey?: string }
 
 /** Gleichmäßige Lochreihen in einer Zeile zusammenfassen; lückenhafte einzeln aufführen. */
 function drillRows(part: WoodPart, bores: Bore[]) {
   const all: DrillLine[] = [
-    ...part.holes.map((h) => ({ ...h, dowel: false, slanted: false, rowKey: h.row?.id })),
-    ...bores.map((b) => ({ ...b, countersink: 0, dowel: true })),
+    ...holeGroups(part).flatMap((g) => g.members.map((h) => ({ ...h, purpose: g.title, slanted: false, rowKey: h.row?.id }))),
+    ...bores.map((b) => ({ ...b, countersink: 0, purpose: 'Dübel' })),
   ]
   const seen = new Set<string>()
   return all.flatMap((h): { hole: DrillLine; count: number; step: number; along?: 'u' | 'v' }[] => {
@@ -79,7 +80,7 @@ export function Lists() {
       {drill.length > 0 && <>
         <h2>Bohrungen</h2>
         <div className="scroll"><table>
-          <thead><tr><th>Pos.</th><th>Löcher je Teil</th><th>Fläche</th><th>Maße</th><th>Zweck</th><th>Ø</th><th>Tiefe</th><th>Senkung</th></tr></thead>
+          <thead><tr><th>Pos.</th><th>Löcher je Teil</th><th>Fläche</th><th>Maße</th><th>Bezeichnung</th><th>Ø</th><th>Tiefe</th><th>Senkung</th></tr></thead>
           <tbody>{drill.flatMap((p) => p.rows.map(({ hole: h, count, step, along }, i) => {
             const f = faceFrame(h.face, p.dims)
             const uFrom = h.face === 'start' || h.face === 'end' ? 'von Hinterkante' : 'vom Anfang'
@@ -90,7 +91,7 @@ export function Lists() {
               <tr key={i}>
                 <td><b>{p.pos}</b></td><td>{count}</td><td>{FACES.find(([k]) => k === h.face)![1]}</td>
                 <td>{at('u', uFrom)}; {at('v', vFrom)}{h.slanted && ' (auf der Schnittfläche gemessen, rechtwinklig dazu bohren)'}</td>
-                <td>{h.dowel ? 'Dübel' : 'Bohrung'}</td>
+                <td>{h.purpose}</td>
                 <td>{nf(h.d)} mm</td><td>{h.depth === null ? `durch (${nf(f.through)} mm)` : `${nf(h.depth)} mm`}</td>
                 <td>{h.countersink > h.d ? `${nf(h.countersink)} mm` : '–'}</td>
               </tr>

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
-import { GizmoHelper, GizmoViewport, Grid, OrbitControls, TransformControls } from '@react-three/drei'
-import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, type Object3D, type Ray } from 'three'
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { GizmoHelper, GizmoViewport, Grid, Html, OrbitControls, TransformControls } from '@react-three/drei'
+import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, Plane, type Object3D, type PerspectiveCamera, type Ray } from 'three'
 import { bracketById } from '../model/catalog'
 import { dimsOf, eulerDeg, faceAt, faceFrame, matrixOf, snapDelta, worldBox } from '../model/geometry'
+import { holeGroups, moveHole } from '../model/rows'
 import { analyseDowel, boresOf, glueJoints, jointBehind, type Bore, type GlueJoint } from '../model/joints'
 import { analyseScrew } from '../model/screws'
-import { uid, type Dowel, type Part, type Screw, type ScrewSpec, type Vec3 } from '../model/types'
+import { uid, type Dowel, type Hole, type Part, type Screw, type ScrewSpec, type Vec3, type WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { buildPart } from './partGeometry'
 
@@ -34,11 +35,131 @@ function nearestBracketHole(parts: Part[], ray: Ray, maxDistance: number) {
   return best
 }
 
+/** Wie viele mm entsprechen an dieser Stelle einem Bildschirmpixel? */
+const mmPerPixel = (camera: PerspectiveCamera, at: Vector3, height: number) =>
+  (2 * camera.position.distanceTo(at) * Math.tan(MathUtils.degToRad(camera.fov / 2))) / height
+
+const RING = Array.from({ length: 33 }, (_, i) => [Math.cos((i / 32) * Math.PI * 2), Math.sin((i / 32) * Math.PI * 2)])
+
+function HoleRing({ part, hole, strong }: { part: WoodPart; hole: Hole; strong: boolean }) {
+  const materials = useStore((s) => s.project.materials)
+  const geo = useMemo(() => {
+    const f = faceFrame(hole.face, dimsOf(part, materials)), r = Math.max(hole.d, hole.countersink) / 2 + 1.5
+    const c = f.point(hole.u, hole.v).addScaledVector(f.inward, -0.3)
+    const at = (k: number, i: number) => c.clone().addScaledVector(f.u, RING[i][0] * k).addScaledVector(f.v, RING[i][1] * k)
+    return new BufferGeometry().setFromPoints(RING.slice(1).flatMap((_, i) =>
+      [at(r, i), at(r + 2.5, i), at(r + 2.5, i + 1), at(r, i), at(r + 2.5, i + 1), at(r, i + 1)]))
+  }, [part, hole, materials])
+  useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <mesh geometry={geo} raycast={() => null} renderOrder={11}>
+      <meshBasicMaterial color={strong ? '#d6248a' : ACCENT} side={2} depthTest={false} transparent />
+    </mesh>
+  )
+}
+
+/** Nummern an allen Bohrungen des gewählten Teils; die gewählte hat einen Griff zum Verschieben. */
+function HoleMarks({ part, holeId, onUse }: { part: WoodPart; holeId?: string; onUse: (busy: boolean) => void }) {
+  const project = useStore((s) => s.project)
+  const select = useStore((s) => s.select)
+  const commit = useStore((s) => s.moveHole)
+  const { camera, size, controls, invalidate } = useThree()
+  const [drag, setDrag] = useState<{ u: number; v: number } | null>(null)
+  const latest = useRef<{ u: number; v: number } | null>(null)
+  const grip = useRef<Group>(null)
+  const stop = useRef<(() => void) | null>(null)
+  useEffect(() => () => stop.current?.(), [])
+
+  // Während des Ziehens nur die Markierungen bewegen; gebohrt wird erst beim Loslassen
+  const shown = useMemo(() => {
+    if (!drag || !holeId) return part
+    return moveHole(project, part.id, holeId, drag.u, drag.v).parts.find((p) => p.id === part.id) as WoodPart
+  }, [project, part, holeId, drag])
+  const dims = dimsOf(part, project.materials)
+  const hole = shown.holes.find((h) => h.id === holeId)
+  const frame = hole && faceFrame(hole.face, dims)
+
+  useFrame(() => {
+    if (!grip.current) return
+    grip.current.scale.setScalar(mmPerPixel(camera as PerspectiveCamera, grip.current.getWorldPosition(new Vector3()), size.height))
+  })
+
+  function start(e: ThreeEvent<PointerEvent>) {
+    if (!hole || !frame || !holeId || e.button !== 0) return
+    e.stopPropagation()
+    const orbit = controls as unknown as { enabled: boolean } | null
+    if (orbit) orbit.enabled = false
+    onUse(true)
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    const end = (ev?: PointerEvent) => {
+      if (ev && ev.pointerId !== e.pointerId) return
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      stop.current = null
+      if (orbit) orbit.enabled = true
+      onUse(false)
+      if (ev?.type === 'pointerup' && latest.current) commit(part.id, holeId, latest.current.u, latest.current.v)
+      latest.current = null
+      setDrag(null)
+    }
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    stop.current = end
+    latest.current = null
+  }
+  function move(e: ThreeEvent<PointerEvent>) {
+    if (!stop.current || !frame) return
+    e.stopPropagation()
+    const m = matrixOf(part)
+    const plane = new Plane().setFromNormalAndCoplanarPoint(frame.inward.clone().transformDirection(m), frame.origin.clone().applyMatrix4(m))
+    const hit = e.ray.intersectPlane(plane, new Vector3())
+    if (!hit) return
+    const rel = hit.applyMatrix4(m.invert()).sub(frame.origin)
+    latest.current = { u: Math.round(rel.dot(frame.u)), v: Math.round(rel.dot(frame.v)) }
+    setDrag(latest.current)
+    invalidate()
+  }
+
+  return (
+    <group position={part.position} rotation={part.rotation.map(MathUtils.degToRad) as Vec3}>
+      {holeGroups(shown).map((g) => {
+        const active = g.members.some((h) => h.id === holeId)
+        const f = faceFrame(g.hole.face, dims)
+        return (
+          <group key={g.nr}>
+            {g.members.map((h) => <HoleRing key={h.id} part={shown} hole={h} strong={active} />)}
+            <Html position={f.point(g.hole.u, g.hole.v)} zIndexRange={[4, 1]} pointerEvents="none" wrapperClass="overlay">
+              <button className={active ? 'holetag active' : 'holetag'} onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); select({ type: 'part', id: part.id, holeId: g.hole.id }) }}>
+                {g.hole.label || g.nr}
+              </button>
+            </Html>
+          </group>
+        )
+      })}
+      {hole && frame && (
+        <group ref={grip} position={frame.point(hole.u, hole.v)}>
+          <mesh onPointerDown={start} onPointerMove={move} onClick={(e) => e.stopPropagation()} renderOrder={12}>
+            <sphereGeometry args={[22, 16, 12]} />
+            <meshBasicMaterial color="#d6248a" transparent opacity={0.18} depthTest={false} />
+          </mesh>
+          <mesh raycast={() => null} renderOrder={13}>
+            <sphereGeometry args={[6, 16, 12]} />
+            <meshBasicMaterial color="#d6248a" depthTest={false} transparent />
+          </mesh>
+          {drag && <Html zIndexRange={[5, 5]} pointerEvents="none" wrapperClass="overlay"><span className="dragtag">{hole.u.toLocaleString('de')} / {hole.v.toLocaleString('de')} mm</span></Html>}
+        </group>
+      )}
+    </group>
+  )
+}
+
 function ScrewMesh({ screw, spec, warn, selected }: { screw: Screw; spec: ScrewSpec; warn: boolean; selected: boolean }) {
   const select = useStore((s) => s.select)
   const quat = useMemo(() =>
     new Quaternion().setFromUnitVectors(new Vector3(0, -1, 0), new Vector3(...screw.direction).normalize()), [screw.direction])
-  const color = selected ? ACCENT : warn ? '#d9480f' : '#6b7280'
+  const inRow = useStore((s) => s.selection?.type === 'screw' && !!screw.row && s.project.screws.find((x) => x.id === s.selection!.id)?.row?.id === screw.row.id)
+  const color = selected ? ACCENT : inRow ? '#58b3bd' : warn ? '#d9480f' : '#6b7280'
   const headH = spec.d * 0.55
   const pan = spec.head === 'pan'
   return (
@@ -112,22 +233,41 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
   const selected = selection?.type === 'part' && selection.id === part.id
   const color = part.type === 'bracket' ? '#9aa3ab' : materials.find((m) => m.id === part.materialId)?.color ?? '#ccc'
 
+  const height = useThree((s) => s.size.height)
+  /** Bohrung unter dem Finger: kleine Löcher bekommen eine Toleranz in Bildschirmpixeln. */
+  function holeUnder(e: ThreeEvent<MouseEvent>, pixels: number): Hole | null {
+    if (part.type !== 'wood') return null
+    const m = matrixOf(part), dims = dimsOf(part, materials)
+    let best: Hole | null = null, min = Infinity
+    for (const h of part.holes) {
+      const f = faceFrame(h.face, dims), at = f.point(h.u, h.v).applyMatrix4(m)
+      if (f.inward.clone().transformDirection(m).dot(e.ray.direction) <= 0) continue
+      const distance = e.ray.distanceToPoint(at)
+      const reach = Math.max(h.d, h.countersink) / 2 + pixels * mmPerPixel(e.camera as PerspectiveCamera, at, height)
+      if (distance < reach && distance < min) { best = h; min = distance }
+    }
+    return best
+  }
+
   function click(e: ThreeEvent<MouseEvent>) {
     if (e.delta > 8 || blockClick()) return
     e.stopPropagation()
     const s = useStore.getState()
     const local = e.point.clone().applyMatrix4(matrixOf(part).invert())
+    // Vorhandene Löcher haben Vorrang; beim Bohren nur knapp, damit dicht daneben Platz bleibt
+    const known = s.tool === 'screw' || s.tool === 'dowel' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
+    if (known) { s.select({ type: 'part', id: part.id, holeId: known.id }); return }
     if (s.tool === 'drill' && part.type === 'wood') {
       const dims = dimsOf(part, materials)
       const { face } = faceAt(part, dims, local)
       const f = faceFrame(face, dims)
       const rel = local.sub(f.origin)
       const u = round(rel.dot(f.u)), v = round(rel.dot(f.v))
-      const last = part.holes.at(-1)
+      const last = part.holes.at(-1), id = uid()
       s.patchPart(part.id, {
-        holes: [...part.holes, { d: last?.d ?? 8, depth: last ? last.depth : null, countersink: last?.countersink ?? 0, id: uid(), face, u, v }],
+        holes: [...part.holes, { d: last?.d ?? 8, depth: last ? last.depth : null, countersink: last?.countersink ?? 0, id, face, u, v }],
       })
-      s.select({ type: 'part', id: part.id })
+      s.select({ type: 'part', id: part.id, holeId: id })
     } else if (s.tool === 'dowel') {
       if (part.type !== 'wood') return
       const { normal } = faceAt(part, dimsOf(part, materials), local)
@@ -211,7 +351,9 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
   const blockClick = () => performance.now() - gizmoUsed.current < 300
 
   const part = selection?.type === 'part' ? parts.find((p) => p.id === selection.id) : undefined
-  const showGizmo = part && target && target.userData.partId === part.id && (tool === 'move' || tool === 'rotate')
+  const holeId = selection?.holeId
+  const holeActive = part?.type === 'wood' && part.holes.some((h) => h.id === holeId)
+  const showGizmo = part && !holeActive && target && target.userData.partId === part.id && (tool === 'move' || tool === 'rotate')
   const others = useMemo(() => parts.filter((p) => p.id !== part?.id).map((p) => worldBox(p, materials)), [parts, materials, part?.id])
 
   function snap() {
@@ -252,6 +394,9 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
         <TransformControls ref={gizmo as never} object={target as Object3D} mode={tool === 'rotate' ? 'rotate' : 'translate'} size={1.1}
           rotationSnap={MathUtils.degToRad(5)} onObjectChange={snap}
           onMouseDown={() => { gizmoUsed.current = Infinity }} onMouseUp={commit} />
+      )}
+      {part?.type === 'wood' && part.holes.length > 0 && (
+        <HoleMarks key={part.id} part={part} holeId={holeId} onUse={(busy) => { gizmoUsed.current = busy ? Infinity : performance.now() }} />
       )}
       <GizmoHelper alignment="bottom-right" margin={[60, 60]}>
         <GizmoViewport axisColors={['#c2452d', '#3f8f4f', '#2f6fb5']} labelColor="white" />

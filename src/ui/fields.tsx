@@ -29,7 +29,7 @@ export function Num({ label, value, onChange, unit = 'mm', min = -Infinity, max 
   )
 }
 
-export function Text({ label, value, onChange }: { label: string; value: string; onChange: (s: string) => void }) {
+export function Text({ label, value, onChange, optional }: { label: string; value: string; optional?: boolean; onChange: (s: string) => void }) {
   const [text, setText] = useState(value)
   useEffect(() => setText(value), [value])
   return (
@@ -37,7 +37,7 @@ export function Text({ label, value, onChange }: { label: string; value: string;
       <span>{label}</span>
       <span className="box">
         <input value={text} onChange={(e) => setText(e.target.value)}
-          onBlur={() => { const t = text.trim(); if (!t) setText(value); else if (t !== value) onChange(t) }}
+          onBlur={() => { const t = text.trim(); if (!t && !optional) setText(value); else if (t !== value) onChange(t) }}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} />
       </span>
     </label>

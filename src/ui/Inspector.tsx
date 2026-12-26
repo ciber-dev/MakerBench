@@ -1,8 +1,10 @@
+import { useEffect, useRef } from 'react'
 import { bracketById, brackets } from '../model/catalog'
 import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
 import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
-import { countFor, dowelSpan, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
+import { countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
+import { uid } from '../model/types'
 import type { BracketPart, Dowel, EndCut, Face, Hole, Row, Screw, Vec3, WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { Choice, nf, Num, Section, Text } from './fields'
@@ -92,6 +94,12 @@ function RowFields({ row, span, shelf }: { row: Row; span: Span | null; shelf?: 
 function WoodInspector({ part }: { part: WoodPart }) {
   const project = useStore((s) => s.project)
   const patchPart = useStore((s) => s.patchPart)
+  const select = useStore((s) => s.select)
+  const holeId = useStore((s) => s.selection?.holeId)
+  const groups = holeGroups(part)
+  const activeCard = useRef<HTMLDivElement>(null)
+  // Im Modell angetippt: die passenden Einstellungen ins Blickfeld holen
+  useEffect(() => { activeCard.current?.scrollIntoView({ block: 'nearest' }) }, [holeId])
   const material = materialOf(part, project.materials)
   const dims = dimsOf(part, project.materials)
   /** Änderungen, die keinen gültigen Körper ergeben, werden nicht übernommen. */
@@ -146,14 +154,27 @@ function WoodInspector({ part }: { part: WoodPart }) {
       </Section>
       <Section title="Schnitte an den Enden">{end('start', 'Anfang')}{end('end', 'Ende')}</Section>
       <Section title={`Bohrungen (${part.holes.length})`}>
-        {part.holes.filter((h, i, all) => !h.row || all.findIndex((x) => x.row?.id === h.row!.id) === i).map((h) => {
+        {groups.length > 0 && <p className="hint">Die Nummern stehen auch im Modell. Loch oder Nummer antippen, dann am pinken Griff verschieben.</p>}
+        {groups.map(({ nr, title, hole: first, members: all }) => {
+          const h = all.find((x) => x.id === holeId) ?? first
+          const active = h.id === holeId
+          if (!active) {
+            return (
+              <button key={first.row?.id ?? first.id} className="holeitem" onClick={() => select({ type: 'part', id: part.id, holeId: first.id })}>
+                <b className="nr">{nr}</b>
+                <span>{title}<small>{all.length > 1 && `${all.length} Löcher, `}Ø {nf(h.d)} mm, {h.depth === null ? 'durchgehend' : `${nf(h.depth)} mm tief`}, {FACES.find(([k]) => k === h.face)![1]}</small></span>
+              </button>
+            )
+          }
           const f = faceFrame(h.face, dims)
           const { row } = h
           const along = row && holeKey(project, part, h, row.axis)
-          const members = row ? part.holes.filter((x) => x.row?.id === row.id).length : 1
           return (
-            <div className="card" key={row?.id ?? h.id}>
-              {row ? <b>Lochreihe: {members} Löcher, {FACES.find(([k]) => k === h.face)![1]}</b> : (
+            <div className="card active" key={row?.id ?? h.id} ref={activeCard}>
+              <div className="cardtitle"><b className="nr">{nr}</b><b>{title}</b>
+                <button onClick={() => select({ type: 'part', id: part.id })}>Fertig</button></div>
+              <Text label="Name (freiwillig)" optional value={h.label ?? ''} onChange={(label) => setHole(h, { label: label || undefined })} />
+              {row ? <p className="hint">{all.length} Löcher, {FACES.find(([k]) => k === h.face)![1]}</p> : (
                 <div className="cardhead">
                   <Choice label="Fläche" value={h.face} options={FACES} onChange={(face) => {
                     const n = faceFrame(face, dims)
@@ -184,9 +205,11 @@ function WoodInspector({ part }: { part: WoodPart }) {
           )
         })}
         <div className="buttons">
-          <button onClick={() => patchPart(part.id, {
-            holes: [...part.holes, { id: Date.now().toString(36), face: 'top', u: Math.round(dims.l / 2), v: dims.w / 2, d: 8, depth: null, countersink: 0 }],
-          })}>Bohrung in der Mitte</button>
+          <button onClick={() => {
+            const id = uid()
+            patchPart(part.id, { holes: [...part.holes, { id, face: 'top', u: Math.round(dims.l / 2), v: dims.w / 2, d: 8, depth: null, countersink: 0 }] })
+            select({ type: 'part', id: part.id, holeId: id })
+          }}>Bohrung in der Mitte</button>
           <button onClick={() => useStore.getState().setTool('drill')}>Im Modell antippen</button>
         </div>
       </Section>
@@ -359,7 +382,7 @@ export function Inspector() {
       {screw && <ScrewInspector key={screw.id} screw={screw} />}
       <div className="buttons foot">
         {part && <button onClick={duplicate}>Duplizieren</button>}
-        <button className="danger" onClick={removeSelected}>{screw?.row || dowel?.row ? 'Nur einzeln löschen' : 'Löschen'}</button>
+        <button className="danger" onClick={() => { if (part) select({ type: 'part', id: part.id }); removeSelected() }}>{screw?.row || dowel?.row ? 'Nur einzeln löschen' : 'Löschen'}</button>
       </div>
     </aside>
   )

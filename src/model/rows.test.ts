@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { emptyProject, newWood } from './demo'
 import { positions } from './lists'
-import { countFor, createRow, editRow, holeSpan, overhangs, reflowRows, removeRow, rowSpacing, screwSpan, splitRow, toPitch } from './rows'
+import { countFor, createRow, editRow, holeGroups, holeSpan, moveHole, overhangs, reflowRows, removeRow, rowSpacing, screwSpan, splitRow, toPitch } from './rows'
 import type { Hole, Project, Screw, WoodPart } from './types'
 
 const hole: Hole = { id: 'h', face: 'top', u: 507, v: 37, d: 5, depth: 12, countersink: 0 }
@@ -90,4 +90,29 @@ it('erkennt gewendete Teile mit Bohrungen, aber keine spiegelverkehrten', () => 
   expect(count(at('a', { u: 100, v: 37 }), at('b', { u: 900, v: 263 }))).toBe(1) // um die Hochachse gedreht
   expect(count(at('a', { u: 100, v: 37 }), at('b', { u: 900, v: 37 }))).toBe(2) // linke und rechte Seitenwand
   expect(count(at('a', { u: 100, v: 37 }), at('b', { u: 100, v: 263, face: 'bottom' }))).toBe(1)
+})
+
+it('verschiebt einzelne Löcher und bleibt auf der Fläche', () => {
+  const p = setup(), at = (u: number, v: number) => { const h = wood(moveHole(p, 'a', 'h', u, v)).holes[0]; return [h.u, h.v] }
+  expect(at(200, 80)).toEqual([200, 80])
+  expect(at(-50, 900)).toEqual([2.5, 297.5])
+})
+
+it('verschiebt Lochreihen als Ganzes, ohne den Abstand zu ändern', () => {
+  const p = holeRow(setup()), third = wood(p).holes[2]
+  const moved = moveHole(p, 'a', third.id, third.u + 30, 100)
+  expect(us(moved)).toEqual([80, 260, 440, 620, 800, 980])
+  expect(wood(moved).holes.every((h) => h.v === 100)).toBe(true)
+  // Am Rand ist Schluss
+  expect(us(moveHole(p, 'a', third.id, 900, 37))).toEqual([97.5, 277.5, 457.5, 637.5, 817.5, 997.5])
+  const grid = editRow(p, third.row!.id, { pitch: 32, count: 10 })
+  expect(us(moveHole(grid, 'a', 'h', 0, 37))[0]).toBe(2.5)
+  expect(us(moveHole(grid, 'a', 'h', 999, 37)).at(-1)).toBe(997.5)
+})
+
+it('nummeriert Reihen und Löcher stabil', () => {
+  const p = holeRow(setup({ holes: [hole, { ...hole, id: 'x', v: 200, label: 'Kabel' }] }))
+  const titles = (q: Project) => holeGroups(wood(q)).map((g) => `${g.nr} ${g.title} ${g.members.length}`)
+  expect(titles(p)).toEqual(['1 Lochreihe 1 6', '2 Kabel 1'])
+  expect(titles(editRow(p, wood(p).holes[0].row!.id, { count: 3 }))).toEqual(['1 Lochreihe 1 3', '2 Kabel 1'])
 })

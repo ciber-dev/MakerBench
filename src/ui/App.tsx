@@ -64,7 +64,8 @@ function Workspace() {
   const [xray, setXray] = useState(false)
   const [glue, setGlue] = useState(false)
   const [fit, setFit] = useState(0)
-  const hint = TOOLS.find(([t]) => t === tool)![2]
+  const holeActive = project.parts.some((p) => p.type === 'wood' && p.id === selection?.id && p.holes.some((h) => h.id === selection.holeId))
+  const hint = holeActive ? 'Am pinken Griff ziehen, um das Loch oder die ganze Reihe zu verschieben.' : TOOLS.find(([t]) => t === tool)![2]
   return (
     <div className={selection ? 'workspace open' : 'workspace'}>
       <div className="stage">

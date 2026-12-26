@@ -190,8 +190,46 @@ export function editRow(project: Project, rowId: string, patch: Partial<Pick<Row
       const old = members.find((x) => x.row!.index === index)
       return { ...(old ?? members[0]), id: old?.id ?? uid(), row: { ...members[0].row!, ...patch, index } }
     })
-    return [...items.filter((x) => x.row?.id !== rowId), ...next]
+    // An derselben Stelle einsetzen, damit sich die Nummern der Bohrungen nicht verschieben
+    const at = items.indexOf(members[0])
+    return [...items.slice(0, at), ...next, ...items.slice(at).filter((x) => x.row?.id !== rowId)]
   }))
+}
+
+export interface HoleGroup { nr: number; title: string; hole: Hole; members: Hole[] }
+
+/** Einzelne Löcher und Reihen eines Teils, fortlaufend nummeriert – überall in der App gleich. */
+export function holeGroups(part: WoodPart): HoleGroup[] {
+  const groups: HoleGroup[] = []
+  for (const hole of part.holes) {
+    const known = hole.row && groups.find((g) => g.hole.row?.id === hole.row!.id)
+    if (known) { known.members.push(hole); continue }
+    const nr = groups.length + 1
+    groups.push({ nr, title: hole.label || `${hole.row ? 'Lochreihe' : 'Bohrung'} ${nr}`, hole, members: [hole] })
+  }
+  return groups
+}
+
+/** Loch an eine neue Stelle seiner Fläche schieben; eine Reihe wandert als Ganzes mit. */
+export function moveHole(project: Project, partId: string, holeId: string, u: number, v: number): Project {
+  const part = project.parts.find((p) => p.id === partId)
+  const hole = part?.type === 'wood' ? part.holes.find((h) => h.id === holeId) : undefined
+  if (part?.type !== 'wood' || !hole) return project
+  const f = faceFrame(hole.face, dimsOf(part, project.materials))
+  // Das ganze Loch soll auf der Fläche bleiben, nicht nur seine Mitte
+  const rim = Math.max(hole.d, hole.countersink) / 2
+  const clamp = (n: number, max: number) => (max <= 2 * rim ? max / 2 : Math.min(max - rim, Math.max(rim, n)))
+  const to = { u: clamp(u, f.uMax), v: clamp(v, f.vMax) }
+  const save = (holes: Hole[]) => reflowRows({ ...project, parts: project.parts.map((p) => (p === part ? { ...part, holes } : p)) })
+  const { row } = hole, span = row && holeSpan(project, part, hole, row.axis)
+  if (!row || !span) return save(part.holes.map((h) => (h === hole ? { ...h, ...to } : h)))
+  const along = holeKey(project, part, hole, row.axis), cross = along === 'u' ? 'v' : 'u'
+  const wish = (along === 'u' ? u : v) - hole[along]
+  const room = row.pitch ? maxGap(span, row, 'startGap') - row.startGap : row.endGap
+  const delta = Math.max(Math.min(0, rim - row.startGap), Math.min(Math.max(0, room - rim), wish))
+  const r = (n: number) => Math.round(n * 10) / 10
+  const gaps = { startGap: r(row.startGap + delta), ...(!row.pitch && { endGap: r(row.endGap - delta) }) }
+  return save(part.holes.map((h) => (h.row?.id === row.id ? { ...h, [cross]: to[cross], row: { ...h.row, ...gaps } } : h)))
 }
 
 /** Elemente bleiben, lassen sich danach aber einzeln verschieben. */

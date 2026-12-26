@@ -1,6 +1,6 @@
 :root {
   --ink: #16282c; --muted: #55686c; --line: #ccd6d7; --bg: #eceff0; --panel: #fff;
-  --brand: #12363d; --accent: #0b7f8c; --wood: #c8954a; --danger: #a8321a; --warnbg: #fdeee4;
+  --brand: #12363d; --accent: #0b7f8c; --wood: #c8954a; --danger: #a8321a; --pick: #d6248a; --warnbg: #fdeee4;
   font: 15px/1.45 system-ui, 'Segoe UI', Roboto, sans-serif; color: var(--ink); background: var(--bg);
 }
 * { box-sizing: border-box; }
@@ -36,15 +36,24 @@ button.danger { color: var(--danger); }
 .menu button.danger { color: var(--danger); } .menu .saved { padding-left: 24px; color: var(--muted); }
 
 .workspace { flex: 1; min-height: 0; display: flex; }
-.stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
-.stage canvas { touch-action: none; }
-.bar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
+.stage { isolation: isolate; position: relative; flex: 1; min-width: 0; min-height: 0; }
+/* TransformControls setzt touch-action beim Entfernen auf auto zurück; dann würde der Browser Gesten abbrechen */
+.stage > div:first-child, .stage canvas { touch-action: none !important; }
+.bar { z-index: 6; position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
 .bar > * { pointer-events: auto; }
 .bar select { width: 185px; font-weight: 600; border-color: var(--accent); }
 .group { display: flex; } .group button { border-radius: 0; margin-left: -1px; padding: 0 12px; }
 .group button:first-child { border-radius: 7px 0 0 7px; margin: 0; } .group button:last-child { border-radius: 0 7px 7px 0; }
-.toolhint { position: absolute; left: 12px; bottom: 14px; max-width: min(420px, 60%); padding: 9px 13px; background: var(--brand); color: #fff; border-radius: 7px; pointer-events: none; }
+.toolhint { z-index: 6; position: absolute; left: 12px; bottom: 14px; max-width: min(420px, 60%); padding: 9px 13px; background: var(--brand); color: #fff; border-radius: 7px; pointer-events: none; }
 
+.overlay { pointer-events: none; }
+.holetag { pointer-events: auto; min-height: 26px; min-width: 26px; padding: 0 7px; border: 2px solid #fff; border-radius: 13px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; transform: translate(12px, -36px); }
+.holetag.active { background: var(--pick); }
+.dragtag { display: block; padding: 4px 9px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; white-space: nowrap; transform: translate(-50%, 26px); pointer-events: none; font-variant-numeric: tabular-nums; }
+.nr { display: grid; place-items: center; flex: none; min-width: 26px; height: 26px; border-radius: 13px; background: var(--accent); color: #fff; font-size: 13px; }
+.holeitem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left; } .holeitem small { display: block; color: var(--muted); }
+.card.active { outline: 2px solid var(--pick); scroll-margin: 70px; } .card.active .nr { background: var(--pick); }
+.cardtitle { display: flex; align-items: center; gap: 9px; } .cardtitle > b + b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .toolhint.miss { background: #8f3413; }
 
 .inspector { width: 350px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 0 14px 20px; }
