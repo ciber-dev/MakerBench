@@ -1,7 +1,6 @@
 services:
   makerbench:
-    build: .
-    image: makerbench
+    image: ghcr.io/ciber-dev/makerbench:${MAKERBENCH_VERSION:-latest}
     container_name: makerbench
     restart: unless-stopped
     init: true

@@ -1,9 +1,10 @@
-FROM node:24-alpine AS build
+# Die gebaute App ist auf jeder Plattform gleich, daher nur einmal auf der des Bau-Rechners
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm run build
+RUN npm run build && mkdir /data
 
 # Der Server nutzt nur Node-Bordmittel, node_modules wird nicht gebraucht
 FROM node:24-alpine
@@ -12,7 +13,7 @@ ENV NODE_ENV=production PORT=8080 MAKERBENCH_DATA=/data MAKERBENCH_CONTAINER=1
 COPY package.json ./
 COPY server ./server
 COPY --from=build /app/dist ./dist
-RUN mkdir /data && chown node:node /data
+COPY --from=build --chown=node:node /data /data
 USER node
 VOLUME /data
 EXPOSE 8080

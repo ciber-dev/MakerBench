@@ -16,15 +16,23 @@ Port und Speicherort lassen sich ändern: `PORT=8080 MAKERBENCH_DATA=/pfad/zu/pr
 
 ## Auf der NAS (Docker)
 
-Projektordner auf die NAS kopieren, dann per SSH in diesem Ordner:
+Das fertige Image liegt unter `ghcr.io/ciber-dev/makerbench` (Intel/AMD und ARM). Auf der NAS genügen `compose.yaml` und `.env.example` in einem Ordner; dort per SSH:
 
 ```bash
 cp .env.example .env      # PUID/PGID eintragen (Ausgabe von: id)
 mkdir -p data
-docker compose up -d --build
+docker compose up -d
 ```
 
-Danach auf allen Geräten `http://<NAS-Adresse>:8090` öffnen. Die Projekte liegen in `data/` und überstehen Updates. Zum Aktualisieren neuen Stand kopieren und `docker compose up -d --build` wiederholen.
+Danach auf allen Geräten `http://<NAS-Adresse>:8090` öffnen. Die Projekte liegen in `data/` und überstehen Updates.
+
+Aktualisieren: `docker compose pull && docker compose up -d`. Für eine ältere Fassung `MAKERBENCH_VERSION` in der `.env` setzen.
+
+Selbst bauen: `docker build -t makerbench .`
+
+### Pipeline
+
+`.github/workflows/ci.yml` testet jeden Push auf `main` und jeden Pull Request, baut das Image und startet es probeweise. Bei `main` wird es danach als `latest` und `sha-…` veröffentlicht, bei einem Git-Tag wie `v1.2.0` als `1.2.0` und `1.2`.
 
 ## Zwischen PC und Tablet wechseln
 
