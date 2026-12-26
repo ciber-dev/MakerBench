@@ -16,6 +16,7 @@ const TOOLS: [Tool, string, string][] = [
   ['drill', 'Bohren', 'Auf ein Holzteil tippen, um dort ein Loch zu setzen.'],
   ['screw', 'Schrauben', 'Auf ein Holzteil oder ein Winkelloch tippen. Die passende Schraube wird automatisch gewählt.'],
   ['dowel', 'Dübeln', 'Außen auf ein Teil tippen, hinter dem ein anderes anliegt. Der Dübel sitzt unsichtbar in der Fuge.'],
+  ['align', 'Ausrichten', ''],
 ]
 
 function ProjectMenu() {
@@ -60,12 +61,13 @@ function ProjectMenu() {
 }
 
 function Workspace() {
-  const { project, tool, setTool, addWood, addBracket, selection, toolMiss } = useStore()
+  const { project, tool, setTool, addWood, addBracket, selection, toolMiss, alignTo } = useStore()
   const [xray, setXray] = useState(false)
   const [glue, setGlue] = useState(false)
   const [fit, setFit] = useState(0)
   const holeActive = project.parts.some((p) => p.type === 'wood' && p.id === selection?.id && p.holes.some((h) => h.id === selection.holeId))
-  const hint = holeActive ? 'Am pinken Griff ziehen, um das Loch oder die ganze Reihe zu verschieben.' : TOOLS.find(([t]) => t === tool)![2]
+  const hint = tool === 'align' ? (alignTo ? 'Lage im Menü wählen. Ein weiteres Teil antippen, um es am selben Bezugsteil auszurichten.'
+    : selection?.type === 'part' ? 'Jetzt das zweite Teil antippen, an dem ausgerichtet wird.' : 'Zuerst das Teil antippen, das sich bewegen soll.') : holeActive ? 'Am pinken Griff ziehen, um das Loch oder die ganze Reihe zu verschieben.' : TOOLS.find(([t]) => t === tool)![2]
   return (
     <div className={selection ? 'workspace open' : 'workspace'}>
       <div className="stage">

@@ -8,7 +8,7 @@ import { Quaternion, Vector3 } from 'three'
 import { parseProject, PREFIX } from './sync/storage'
 import { createSync, type SyncStatus } from './sync/sync'
 
-export type Tool = 'move' | 'rotate' | 'drill' | 'screw' | 'dowel'
+export type Tool = 'move' | 'rotate' | 'drill' | 'screw' | 'dowel' | 'align'
 /** Bei einem Holzteil kann zusätzlich eine seiner Bohrungen ausgewählt sein. */
 export type Selection = { type: 'part' | 'screw' | 'dowel'; id: string; holeId?: string } | null
 export type View = '3d' | 'cut' | 'list' | 'material' | 'screws'
@@ -41,6 +41,11 @@ interface State {
   notice: string | null
   /** Warum das letzte Antippen mit einem Werkzeug nichts bewirkt hat */
   toolMiss: string | null
+  /** Zweites markiertes Teil: Das ausgewählte wird an diesem ausgerichtet */
+  alignTo: string | null
+  /** Teil zusätzlich markieren bzw. Markierung aufheben */
+  mark: (id: string) => void
+  swapMarked: () => void
   update: (fn: (p: Project) => Project) => void
   undo: () => void
   redo: () => void
@@ -75,7 +80,7 @@ interface State {
 export const useStore = create<State>((set, get) => {
   const addPart = (part: Part) => {
     get().update((p) => ({ ...p, parts: [...p.parts, part] }))
-    set({ selection: { type: 'part', id: part.id }, tool: 'move', view: '3d' })
+    set({ selection: { type: 'part', id: part.id }, tool: 'move', view: '3d', alignTo: null })
   }
   /** Neue Teile vor das bestehende Projekt legen, damit sie nicht darin verschwinden. */
   const freeSpot = (part: Part): Part => {
@@ -90,7 +95,7 @@ export const useStore = create<State>((set, get) => {
   }
 
   return {
-    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null, toolMiss: null,
+    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null, toolMiss: null, alignTo: null,
     update: (fn) => set((s) => {
       const next = fn(s.project)
       if (next === s.project) return s
@@ -101,10 +106,24 @@ export const useStore = create<State>((set, get) => {
       ? { project: s.past.at(-1)!, past: s.past.slice(0, -1), future: [s.project, ...s.future] } : s)),
     redo: () => set((s) => (s.future.length
       ? { project: s.future[0], future: s.future.slice(1), past: [...s.past, s.project] } : s)),
-    select: (selection) => set({ selection, toolMiss: null }),
-    setTool: (tool) => set({ tool, toolMiss: null }),
+    select: (selection) => set({ selection, toolMiss: null, alignTo: null }),
+    setTool: (tool) => set({ tool, toolMiss: null, alignTo: null }),
+    mark: (id) => {
+      const { selection, alignTo } = get()
+      const first = selection?.type === 'part' ? selection.id : null
+      const pick = (moving: string | null, ref: string | null) =>
+        set({ selection: moving ? { type: 'part', id: moving } : null, alignTo: ref, toolMiss: null })
+      if (!first) pick(id, null)
+      else if (id === first) pick(alignTo, null)
+      else if (id === alignTo) pick(first, null)
+      else if (!alignTo) pick(first, id)
+      // Drittes Teil: Das Bezugsteil bleibt, so lassen sich mehrere Teile nacheinander daran ausrichten
+      else pick(id, alignTo)
+    },
+    swapMarked: () => set((s) => (s.selection?.type === 'part' && s.alignTo
+      ? { selection: { type: 'part', id: s.alignTo }, alignTo: s.selection.id } : s)),
     setView: (view) => set({ view }),
-    open: (project) => set({ project, past: [], future: [], selection: null, tool: 'move', view: '3d' }),
+    open: (project) => set({ project, past: [], future: [], selection: null, tool: 'move', view: '3d', alignTo: null }),
     openSaved: (id) => {
       const raw = localStorage.getItem(PREFIX + id)
       if (raw) get().open(parseProject(raw))

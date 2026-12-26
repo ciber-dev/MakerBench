@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { bracketById, brackets } from '../model/catalog'
 import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
+import { alignedPosition, uniqueNames, type AlignMode, type AxisIndex } from '../model/align'
 import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
 import { centered, countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
@@ -358,12 +359,68 @@ function ScrewInspector({ screw }: { screw: Screw }) {
   )
 }
 
+const ALIGN: { axis: AxisIndex; title: string; labels: [string, string, string, string, string] }[] = [
+  { axis: 0, title: 'Links – rechts', labels: ['links daneben', 'links bündig', 'mittig', 'rechts bündig', 'rechts daneben'] },
+  { axis: 1, title: 'Unten – oben', labels: ['darunter', 'unten bündig', 'mittig', 'oben bündig', 'obendrauf'] },
+  { axis: 2, title: 'Hinten – vorne', labels: ['dahinter', 'hinten bündig', 'mittig', 'vorne bündig', 'davor'] },
+]
+const MODES: AlignMode[] = ['before', 'start', 'center', 'end', 'after']
+
+/** Violett = Bezugsteil, Petrol = gewähltes Teil; die Höhe wird von unten nach oben gezeichnet. */
+function AlignIcon({ axis, mode }: { axis: AxisIndex; mode: AlignMode }) {
+  const at = { before: 2, start: 11, center: 15.5, end: 20, after: 29 }[mode]
+  const bars = <><rect x="11" y="4" width="18" height="10" rx="1.5" fill="#7a3df0" opacity=".45" /><rect x={at} y="17" width="9" height="9" rx="1.5" fill="var(--accent)" /></>
+  return <svg viewBox={axis === 1 ? '0 -4 40 40' : '0 0 40 30'} width="40" height="30" aria-hidden="true">{axis === 1 ? <g transform="translate(5 35) rotate(-90)">{bars}</g> : bars}</svg>
+}
+
+/** Erscheint statt der Teiledetails, sobald zwei Teile markiert sind. */
+function AlignPanel({ part, target }: { part: WoodPart | BracketPart; target: WoodPart | BracketPart }) {
+  const { project, patchPart, swapMarked, setTool } = useStore()
+  const [gap, setGap] = useState(0)
+  const names = uniqueNames(project.parts)
+  const tilted = [part, target].some((p) => p.rotation.some((r) => Math.abs(r / 90 - Math.round(r / 90)) > 0.001))
+  return (
+    <aside className="inspector">
+      <header>
+        <h2>Ausrichten</h2>
+        <button onClick={() => setTool('move')}>Fertig</button>
+      </header>
+      <div className="pair">
+        <p><i className="moving" /><span><b>{names.get(part.id)}</b> bewegt sich</span></p>
+        <p><i className="fixed-part" /><span><b>{names.get(target.id)}</b> bleibt stehen</span></p>
+        <button onClick={swapMarked}>Tauschen</button>
+      </div>
+      <div className="aligngroups">
+        {ALIGN.map(({ axis, title, labels }) => (
+          <div key={axis} role="group" aria-label={title}>
+            <p className="hint">{title}</p>
+            <div className="aligns">
+              {MODES.map((mode, i) => (
+                <button key={mode} onClick={() => patchPart(part.id, { position: alignedPosition(project, part, target, axis, mode, gap) })}>
+                  <AlignIcon axis={axis} mode={mode} /><small>{labels[i]}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="section">
+        <Num label="Abstand (bündig: nach innen, daneben: Luft)" min={-5000} max={5000} value={gap} onChange={setGap} />
+        <div className="buttons"><button onClick={() => patchPart(part.id, { rotation: target.rotation })}>Drehung übernehmen</button></div>
+        {tilted && <p className="hint">Bei schräg gedrehten Teilen zählen die äußersten Punkte.</p>}
+      </div>
+    </aside>
+  )
+}
+
 export function Inspector() {
-  const { project, selection, select, duplicate, removeSelected, patchPart } = useStore()
+  const { project, selection, alignTo, select, duplicate, removeSelected, patchPart } = useStore()
   const part = selection?.type === 'part' ? project.parts.find((p) => p.id === selection.id) : undefined
   const screw = selection?.type === 'screw' ? project.screws.find((s) => s.id === selection.id) : undefined
   const dowel = selection?.type === 'dowel' ? project.dowels.find((s) => s.id === selection.id) : undefined
+  const target = project.parts.find((p) => p.id === alignTo)
   if (!part && !screw && !dowel) return null
+  if (part && target) return <AlignPanel part={part} target={target} />
   return (
     <aside className="inspector">
       <header>

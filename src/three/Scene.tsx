@@ -35,6 +35,10 @@ function nearestBracketHole(parts: Part[], ray: Ray, maxDistance: number) {
   return best
 }
 
+/** Zwei Teile markieren: mit dem Werkzeug „Ausrichten“ oder am PC mit gedrückter Strg-/Umschalttaste */
+const marking = (e: ThreeEvent<MouseEvent>) =>
+  useStore.getState().tool === 'align' || e.nativeEvent.ctrlKey || e.nativeEvent.metaKey || e.nativeEvent.shiftKey
+
 /** Wie viele mm entsprechen an dieser Stelle einem Bildschirmpixel? */
 const mmPerPixel = (camera: PerspectiveCamera, at: Vector3, height: number) =>
   (2 * camera.position.distanceTo(at) * Math.tan(MathUtils.degToRad(camera.fov / 2))) / height
@@ -176,7 +180,7 @@ function ScrewMesh({ screw, spec, warn, selected }: { screw: Screw; spec: ScrewS
   const pan = spec.head === 'pan'
   return (
     <group position={screw.position} quaternion={quat} onClick={(e) => {
-      if (e.delta > 8) return
+      if (e.delta > 8 || marking(e)) return
       e.stopPropagation(); select({ type: 'screw', id: screw.id })
     }}>
       <mesh position-y={pan ? headH / 2 : -headH / 2 + 0.3}>
@@ -205,7 +209,7 @@ function DowelMesh({ dowel }: { dowel: Dowel }) {
   return (
     <group position={dowel.position} quaternion={quat}>
       <mesh position-y={a.depthA ? a.length / 2 - (a.depthA - 1) : 0} renderOrder={shine ? 10 : 0} onClick={(e) => {
-        if (e.delta > 8) return
+        if (e.delta > 8 || marking(e)) return
         e.stopPropagation(); select({ type: 'dowel', id: dowel.id })
       }}>
         <cylinderGeometry args={[a.d / 2, a.d / 2, a.length, 20]} />
@@ -243,6 +247,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
   useEffect(() => () => { geo.solid.dispose(); geo.edges.dispose() }, [geo])
 
   const selected = selection?.type === 'part' && selection.id === part.id
+  const reference = useStore((s) => s.alignTo === part.id && s.selection?.type === 'part' && s.selection.id !== part.id)
   const color = part.type === 'bracket' ? '#9aa3ab' : materials.find((m) => m.id === part.materialId)?.color ?? '#ccc'
 
   const height = useThree((s) => s.size.height)
@@ -265,6 +270,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
     if (e.delta > 8 || blockClick()) return
     e.stopPropagation()
     const s = useStore.getState()
+    if (marking(e)) { s.mark(part.id); return }
     const local = e.point.clone().applyMatrix4(matrixOf(part).invert())
     // Vorhandene Löcher haben Vorrang; beim Bohren nur knapp, damit dicht daneben Platz bleibt
     const known = s.tool === 'screw' || s.tool === 'dowel' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
@@ -305,12 +311,12 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
       <mesh geometry={geo.solid} onClick={click} castShadow receiveShadow>
         <meshStandardMaterial key={String(xray)} color={color} roughness={part.type === 'bracket' ? 0.35 : 0.85} metalness={part.type === 'bracket' ? 0.6 : 0}
           transparent={xray} opacity={xray ? 0.35 : 1} depthWrite={!xray}
-          emissive={selected ? ACCENT : '#000'} emissiveIntensity={selected ? 0.28 : 0}
+          emissive={selected ? ACCENT : reference ? '#7a3df0' : '#000'} emissiveIntensity={selected ? 0.28 : reference ? 0.45 : 0}
           polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
       </mesh>
       {part.type === 'wood' && (
         <lineSegments geometry={geo.edges} raycast={() => null}>
-          <lineBasicMaterial color={selected ? ACCENT : '#6b4e25'} />
+          <lineBasicMaterial color={selected ? ACCENT : reference ? '#5a1fd0' : '#6b4e25'} />
         </lineSegments>
       )}
       {project.screws.filter((s) => s.partId === part.id).map((s) => {
@@ -353,6 +359,7 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
   const materials = useStore((s) => s.project.materials)
   const selection = useStore((s) => s.selection)
   const tool = useStore((s) => s.tool)
+  const alignTo = useStore((s) => s.alignTo)
   const select = useStore((s) => s.select)
   const patchPart = useStore((s) => s.patchPart)
   const bores = useMemo(() => boresOf({ parts, materials, dowels, glue: {} }), [parts, materials, dowels])
@@ -389,7 +396,10 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
 
   return (
     <Canvas frameloop="demand" shadows dpr={[1, 2]} camera={{ fov: 40, near: 5, far: 40000, position: [900, 800, 1400] }}
-      onPointerMissed={(e) => { if (e.type === 'click' && !blockClick()) select(null) }}>
+      onPointerMissed={(e) => { 
+        if (e.type !== 'click' || blockClick()) return
+        select(null)
+      }}>
       <color attach="background" args={['#dfe5e6']} />
       <hemisphereLight args={['#ffffff', '#9aa5a3', 1.7]} />
       <directionalLight position={[1200, 2400, 1600]} intensity={2} castShadow shadow-mapSize={[2048, 2048]} shadow-normalBias={3}
@@ -407,7 +417,7 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
           rotationSnap={MathUtils.degToRad(5)} onObjectChange={snap}
           onMouseDown={() => { gizmoUsed.current = Infinity }} onMouseUp={commit} />
       )}
-      {part?.type === 'wood' && part.holes.length > 0 && (
+      {part?.type === 'wood' && part.holes.length > 0 && tool !== 'align' && !alignTo && (
         <HoleMarks key={part.id} part={part} holeId={holeId} onUse={(busy) => { gizmoUsed.current = busy ? Infinity : performance.now() }} />
       )}
       <GizmoHelper alignment="bottom-right" margin={[60, 60]}>
