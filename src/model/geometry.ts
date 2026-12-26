@@ -135,7 +135,7 @@ export function faceAt(part: WoodPart, dims: Dims, p: Vector3) {
   planes.forEach((pl, i) => {
     if (Math.abs(pl.n.dot(p) - pl.d) < Math.abs(planes[best].n.dot(p) - planes[best].d)) best = i
   })
-  return { face: FACE_ORDER[best], normal: planes[best].n.clone() }
+  return { index: best, face: FACE_ORDER[best], normal: planes[best].n.clone() }
 }
 
 /** Kleinste Verschiebung je Achse, mit der eine Seite bündig an einem anderen Teil oder am Boden liegt. */

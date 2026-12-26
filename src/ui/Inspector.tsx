@@ -1,7 +1,9 @@
 import { bracketById, brackets } from '../model/catalog'
-import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting } from '../model/geometry'
+import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
+import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
+import { countFor, dowelSpan, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
-import type { BracketPart, EndCut, Face, Hole, Screw, Vec3, WoodPart } from '../model/types'
+import type { BracketPart, Dowel, EndCut, Face, Hole, Row, Screw, Vec3, WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { Choice, nf, Num, Section, Text } from './fields'
 
@@ -40,6 +42,53 @@ function Placement({ part }: { part: WoodPart | BracketPart }) {
   )
 }
 
+const SPREAD: { axis: Axis; button: string; start: string; end: string }[] = [
+  { axis: 0, button: 'Auf Länge verteilen', start: 'Abstand Anfang', end: 'Abstand Ende' },
+  { axis: 2, button: 'Auf Breite verteilen', start: 'Abstand Hinterkante', end: 'Abstand Vorderkante' },
+  { axis: 1, button: 'Auf Dicke verteilen', start: 'Abstand Unterseite', end: 'Abstand Oberseite' },
+]
+
+function SpreadButtons({ id, spanOf }: { id: string; spanOf: (axis: Axis) => Span | null }) {
+  const { createRow } = useStore.getState()
+  const options = SPREAD.flatMap((o) => {
+    const span = spanOf(o.axis)
+    // Über die Dicke einer Platte ergibt eine Reihe keinen Sinn
+    return span && span[1] - span[0] >= 40 ? [{ ...o, span }] : []
+  })
+  return <div className="buttons">{options.map((o) => <button key={o.axis} onClick={() => createRow(id, o.span, o.axis)}>{o.button}</button>)}</div>
+}
+
+/** Einstellungen einer Reihe, gemeinsam für Schrauben und Bohrungen */
+function RowFields({ row, span, shelf }: { row: Row; span: Span | null; shelf?: boolean }) {
+  const { editRow, splitRow, removeRow } = useStore.getState()
+  if (!span) return <p className="warn">Die Reihe liegt außerhalb des Teils.</p>
+  const labels = SPREAD.find((o) => o.axis === row.axis)!
+  const spacing = rowSpacing(span, row), size = span[1] - span[0]
+  const fits = Math.min(MAX_ROW, Math.max(2, Math.floor((size - row.startGap) / (row.pitch ?? 1) + 1e-6) + 1))
+  return (
+    <>
+      <Choice label="Verteilung" value={row.pitch ? 'pitch' : 'even'} options={[['even', 'Gleichmäßig zwischen den Rändern'], ['pitch', 'Festes Raster']]}
+        onChange={(v) => editRow(row.id, v === 'even' ? { pitch: undefined } : toPitch(span, row, shelf ? SHELF_PITCH : Math.max(5, Math.floor(spacing))))} />
+      <div className="row2">
+        <Num label="Anzahl" unit="" min={2} max={row.pitch ? fits : MAX_ROW} value={row.count} onChange={(n) => editRow(row.id, { count: Math.round(n) })} />
+        {row.pitch
+          ? <Num label="Rasterabstand" min={1} max={size - row.startGap} value={row.pitch}
+              onChange={(pitch) => editRow(row.id, { pitch, count: Math.min(row.count, countFor(span, row, pitch)) })} />
+          : <Num key={row.count} label="Abstand höchstens" min={5} value={spacing} onChange={(n) => editRow(row.id, { count: countFor(span, row, n) })} />}
+        <Num label={labels.start} min={0} max={maxGap(span, row, 'startGap')} value={row.startGap} onChange={(startGap) => editRow(row.id, { startGap })} />
+        {row.pitch
+          ? <div className="fixed"><span>{labels.end}</span>{nf(size - row.startGap - (row.count - 1) * row.pitch)} mm</div>
+          : <Num label={labels.end} min={0} max={maxGap(span, row, 'endGap')} value={row.endGap} onChange={(endGap) => editRow(row.id, { endGap })} />}
+      </div>
+      {overhangs(span, row) && <p className="warn">Die Reihe ragt über das Teil hinaus. Anzahl oder Raster verkleinern.</p>}
+      <div className="buttons">
+        <button onClick={() => splitRow(row.id)}>Reihe auflösen</button>
+        <button className="danger" onClick={() => removeRow(row.id)}>Ganze Reihe löschen</button>
+      </div>
+    </>
+  )
+}
+
 function WoodInspector({ part }: { part: WoodPart }) {
   const project = useStore((s) => s.project)
   const patchPart = useStore((s) => s.patchPart)
@@ -51,7 +100,10 @@ function WoodInspector({ part }: { part: WoodPart }) {
     if (cutsFit(next, dimsOf(next, project.materials))) patchPart(part.id, p)
     else alert('Das Teil ist zu kurz für diese Schnitte: Die beiden Enden würden sich treffen.')
   }
-  const setHole = (id: string, h: Partial<Hole>) => patchPart(part.id, { holes: part.holes.map((x) => (x.id === id ? { ...x, ...h } : x)) })
+  /** In einer Lochreihe gilt jede Änderung für alle Löcher. */
+  const setHole = (hole: Hole, patch: Partial<Hole>) => patchPart(part.id, {
+    holes: part.holes.map((x) => (x.id === hole.id || (hole.row && x.row?.id === hole.row.id) ? { ...x, ...patch } : x)),
+  })
 
   const end = (key: 'start' | 'end', title: string) => {
     const c: EndCut = part[key]
@@ -94,26 +146,40 @@ function WoodInspector({ part }: { part: WoodPart }) {
       </Section>
       <Section title="Schnitte an den Enden">{end('start', 'Anfang')}{end('end', 'Ende')}</Section>
       <Section title={`Bohrungen (${part.holes.length})`}>
-        {part.holes.map((h) => {
+        {part.holes.filter((h, i, all) => !h.row || all.findIndex((x) => x.row?.id === h.row!.id) === i).map((h) => {
           const f = faceFrame(h.face, dims)
+          const { row } = h
+          const along = row && holeKey(project, part, h, row.axis)
+          const members = row ? part.holes.filter((x) => x.row?.id === row.id).length : 1
           return (
-            <div className="card" key={h.id}>
-              <div className="cardhead">
-                <Choice label="Fläche" value={h.face} options={FACES} onChange={(face) => {
-                  const n = faceFrame(face, dims)
-                  setHole(h.id, { face, u: Math.min(h.u, n.uMax), v: Math.min(h.v, n.vMax) })
-                }} />
-                <button className="danger" onClick={() => patchPart(part.id, { holes: part.holes.filter((x) => x.id !== h.id) })}>Löschen</button>
+            <div className="card" key={row?.id ?? h.id}>
+              {row ? <b>Lochreihe: {members} Löcher, {FACES.find(([k]) => k === h.face)![1]}</b> : (
+                <div className="cardhead">
+                  <Choice label="Fläche" value={h.face} options={FACES} onChange={(face) => {
+                    const n = faceFrame(face, dims)
+                    setHole(h, { face, u: Math.min(h.u, n.uMax), v: Math.min(h.v, n.vMax) })
+                  }} />
+                  <button className="danger" onClick={() => patchPart(part.id, { holes: part.holes.filter((x) => x.id !== h.id) })}>Löschen</button>
+                </div>
+              )}
+              <div className="row2">
+                {along !== 'u' && <Num label={h.face === 'start' || h.face === 'end' ? 'Von Hinterkante' : 'Vom Anfang'} min={0} max={f.uMax} value={h.u} onChange={(u) => setHole(h, { u })} />}
+                {along !== 'v' && <Num label={h.face === 'top' || h.face === 'bottom' ? 'Von Hinterkante' : 'Von Unterseite'} min={0} max={f.vMax} value={h.v} onChange={(v) => setHole(h, { v })} />}
               </div>
               <div className="row2">
-                <Num label={h.face === 'start' || h.face === 'end' ? 'Von Hinterkante' : 'Vom Anfang'} min={0} max={f.uMax} value={h.u} onChange={(u) => setHole(h.id, { u })} />
-                <Num label={h.face === 'top' || h.face === 'bottom' ? 'Von Hinterkante' : 'Von Unterseite'} min={0} max={f.vMax} value={h.v} onChange={(v) => setHole(h.id, { v })} />
+                <Choice label="Art" value={h.depth === null ? 'through' : 'blind'} options={[['through', 'Durchgehend'], ['blind', 'Sackloch']]}
+                  onChange={(v) => setHole(h, { depth: v === 'blind' ? Math.round(f.through * 5) / 10 : null })} />
+                {h.depth === null
+                  ? <div className="fixed"><span>Tiefe</span>{nf(f.through)} mm</div>
+                  : <Num label={`Tiefe (von ${nf(f.through)} mm)`} min={0.5} max={f.through - 0.5} value={h.depth} onChange={(depth) => setHole(h, { depth })} />}
               </div>
-              <div className="row3">
-                <Num label="Bohrer Ø" min={1} max={150} value={h.d} onChange={(d) => setHole(h.id, { d })} />
-                <Num label="Tiefe (0 = durch)" min={0} max={f.through} value={h.depth ?? 0} onChange={(n) => setHole(h.id, { depth: n > 0 && n < f.through ? n : null })} />
-                <Num label="Senkung Ø" min={0} max={150} value={h.countersink} onChange={(countersink) => setHole(h.id, { countersink })} />
+              <div className="row2">
+                <Num label="Bohrer Ø" min={1} max={150} value={h.d} onChange={(d) => setHole(h, { d })} />
+                <Num label="Senkung Ø" min={0} max={150} value={h.countersink} onChange={(countersink) => setHole(h, { countersink })} />
               </div>
+              {row
+                ? <RowFields row={row} span={holeSpan(project, part, h, row.axis)} shelf />
+                : <SpreadButtons id={h.id} spanOf={(axis) => holeSpan(project, part, h, axis)} />}
             </div>
           )
         })}
@@ -128,6 +194,108 @@ function WoodInspector({ part }: { part: WoodPart }) {
   )
 }
 
+function RowSection({ screw }: { screw: Screw }) {
+  const project = useStore((s) => s.project)
+  const { row } = screw
+  if (!row) {
+    if (project.parts.find((p) => p.id === screw.partId)?.type !== 'wood') return null
+    return <Section title="Gleichmäßig verteilen"><SpreadButtons id={screw.id} spanOf={(axis) => screwSpan(project, screw, axis)} /></Section>
+  }
+  const members = project.screws.filter((s) => s.row?.id === row.id)
+  const problems = members.filter((s) => analyseScrew(project, s).advice.warnings.length).length
+  return (
+    <Section title={`Reihe mit ${members.length} Schrauben`}>
+      {problems > 0 && <p className="warn">{problems} von {members.length} Schrauben haben Warnungen (im Modell orange).</p>}
+      <RowFields row={row} span={screwSpan(project, screw, row.axis)} />
+      <p className="hint">Größe und Querlage gelten für die ganze Reihe.</p>
+    </Section>
+  )
+}
+
+/** Nur Achsen quer zur Bohrrichtung: sonst würde sich das Element von seiner Fläche lösen. */
+function PositionSection({ item, dims, onChange }: { item: Screw | Dowel; dims: Dims | null; onChange: (p: Vec3) => void }) {
+  const axes = dims ? ([[0, 'Vom Anfang', dims.l], [1, 'Von Unterseite', dims.t], [2, 'Von Hinterkante', dims.w]] as const)
+    .filter(([i]) => Math.abs(item.direction[i]) < 0.01 && i !== item.row?.axis) : []
+  if (!axes.length) return null
+  return (
+    <Section title="Position">
+      <div className="row2">
+        {axes.map(([i, label, size]) => (
+          <Num key={i} label={label} min={0} max={size} value={item.position[i] + size / 2}
+            onChange={(n) => onChange(item.position.map((v, k) => (k === i ? n - size / 2 : v)) as Vec3)} />
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function DowelInspector({ dowel }: { dowel: Dowel }) {
+  const project = useStore((s) => s.project)
+  const patchDowel = useStore((s) => s.patchDowel)
+  const a = analyseDowel(project, dowel)
+  const owner = project.parts.find((p) => p.id === dowel.partId)
+  const lengths = DOWEL_SIZES.find(([d]) => d === a.d)?.[1] ?? [a.length]
+  const members = project.dowels.filter((w) => dowel.row && w.row?.id === dowel.row.id)
+  const problems = members.filter((w) => analyseDowel(project, w).warnings.length).length
+  return (
+    <>
+      <Section title="Holzdübel">
+        <p className="big">{a.d}×{a.length} mm</p>
+        {a.warnings.map((w) => <p key={w} className="warn">{w}</p>)}
+        {a.base && owner && <ul className="notes">
+          <li>{owner.name}: {nf(a.depthA)} mm tief bohren</li>
+          <li>{a.base.part.name}: {nf(a.depthB)} mm tief bohren</li>
+          <li>Beide Löcher haben Ø {a.d} mm und sind im Modell und in der Stückliste schon enthalten.</li>
+        </ul>}
+      </Section>
+      <Section title="Größe">
+        <label className="check">
+          <input type="checkbox" checked={dowel.auto} onChange={(e) => patchDowel(dowel.id, e.target.checked ? { auto: true } : { d: a.d, length: a.length, auto: false })} />
+          Automatisch passend wählen
+        </label>
+        <div className="row2">
+          <Choice label="Ø" value={String(a.d)} options={DOWEL_SIZES.map(([d]) => [String(d), `${d} mm`])} onChange={(v) => {
+            const d = Number(v), l = DOWEL_SIZES.find(([x]) => x === d)![1]
+            patchDowel(dowel.id, { auto: false, d, length: l.reduce((x, y) => (Math.abs(y - a.length) < Math.abs(x - a.length) ? y : x)) })
+          }} />
+          <Choice label="Länge" value={String(a.length)} options={lengths.map((l) => [String(l), `${l} mm`])}
+            onChange={(v) => patchDowel(dowel.id, { auto: false, d: a.d, length: Number(v) })} />
+        </div>
+      </Section>
+      {dowel.row ? (
+        <Section title={`Reihe mit ${members.length} Dübeln`}>
+          {problems > 0 && <p className="warn">{problems} von {members.length} Dübeln haben Warnungen (im Modell orange).</p>}
+          <RowFields row={dowel.row} span={dowelSpan(project, dowel, dowel.row.axis)} />
+        </Section>
+      ) : (
+        <Section title="Gleichmäßig verteilen"><SpreadButtons id={dowel.id} spanOf={(axis) => dowelSpan(project, dowel, axis)} /></Section>
+      )}
+      <PositionSection item={dowel} dims={owner?.type === 'wood' ? dimsOf(owner, project.materials) : null} onChange={(position) => patchDowel(dowel.id, { position })} />
+    </>
+  )
+}
+
+/** Alle Teile, die flächig anliegen, mit Leimschalter */
+function GlueSection({ part }: { part: WoodPart }) {
+  const project = useStore((s) => s.project)
+  const setGlue = useStore((s) => s.setGlue)
+  const joints = glueJoints(project).filter((j) => j.a.id === part.id || j.b.id === part.id)
+  return (
+    <Section title="Leimen">
+      {!joints.length && <p className="hint">Kein anderes Holzteil liegt bündig an.</p>}
+      {joints.map((j) => (
+        <div className="card" key={j.key}>
+          <label className="check">
+            <input type="checkbox" checked={j.glued} onChange={(e) => setGlue(j.key, e.target.checked)} />
+            <span>mit „{(j.a.id === part.id ? j.b : j.a).name}“ verleimen<br /><small>{nf(j.area / 100)} cm²{j.dowels > 0 && `, ${j.dowels} Dübel`}</small></span>
+          </label>
+          {j.hints.map((h) => <p key={h} className="hint">{h}</p>)}
+        </div>
+      ))}
+    </Section>
+  )
+}
+
 function ScrewInspector({ screw }: { screw: Screw }) {
   const project = useStore((s) => s.project)
   const patchScrew = useStore((s) => s.patchScrew)
@@ -136,8 +304,6 @@ function ScrewInspector({ screw }: { screw: Screw }) {
   const lengths = SCREW_SIZES.find(([d]) => d === effective.d)?.[1] ?? [effective.length]
   const manual = (p: Partial<Screw>) => patchScrew(screw.id, { ...effective, auto: false, ...p })
   const dims = owner?.type === 'wood' ? dimsOf(owner, project.materials) : null
-  const main = screw.direction.reduce((b, v, i) => (Math.abs(v) > Math.abs(screw.direction[b]) ? i : b), 0)
-  const axes = dims ? ([[0, 'Vom Anfang', dims.l], [1, 'Von Unterseite', dims.t], [2, 'Von Hinterkante', dims.w]] as const).filter(([i]) => i !== main) : []
   return (
     <>
       <Section title="Schraube">
@@ -161,16 +327,8 @@ function ScrewInspector({ screw }: { screw: Screw }) {
         </div>
         {!screw.auto && advice.spec && <p className="hint">Empfehlung: {screwLabel(advice.spec)}</p>}
       </Section>
-      {axes.length > 0 && (
-        <Section title="Position">
-          <div className="row2">
-            {axes.map(([i, label, size]) => (
-              <Num key={i} label={label} min={0} max={size} value={screw.position[i] + size / 2}
-                onChange={(n) => patchScrew(screw.id, { position: screw.position.map((v, k) => (k === i ? n - size / 2 : v)) as Vec3 })} />
-            ))}
-          </div>
-        </Section>
-      )}
+      <RowSection screw={screw} />
+      <PositionSection item={screw} dims={dims} onChange={(position) => patchScrew(screw.id, { position })} />
     </>
   )
 }
@@ -179,11 +337,12 @@ export function Inspector() {
   const { project, selection, select, duplicate, removeSelected, patchPart } = useStore()
   const part = selection?.type === 'part' ? project.parts.find((p) => p.id === selection.id) : undefined
   const screw = selection?.type === 'screw' ? project.screws.find((s) => s.id === selection.id) : undefined
-  if (!part && !screw) return null
+  const dowel = selection?.type === 'dowel' ? project.dowels.find((s) => s.id === selection.id) : undefined
+  if (!part && !screw && !dowel) return null
   return (
     <aside className="inspector">
       <header>
-        <h2>{part?.name ?? 'Schraube'}</h2>
+        <h2>{part?.name ?? (dowel ? 'Dübel' : 'Schraube')}</h2>
         <button onClick={() => select(null)} aria-label="Auswahl schließen">✕</button>
       </header>
       {part?.type === 'wood' && <WoodInspector key={part.id} part={part} />}
@@ -194,11 +353,13 @@ export function Inspector() {
           <p className="hint">Mit dem Werkzeug „Schrauben“ auf ein Loch tippen, um es zu verschrauben.</p>
         </Section>
       )}
+      {part?.type === 'wood' && <GlueSection part={part} />}
       {part && <Placement part={part} />}
+      {dowel && <DowelInspector key={dowel.id} dowel={dowel} />}
       {screw && <ScrewInspector key={screw.id} screw={screw} />}
       <div className="buttons foot">
         {part && <button onClick={duplicate}>Duplizieren</button>}
-        <button className="danger" onClick={removeSelected}>Löschen</button>
+        <button className="danger" onClick={removeSelected}>{screw?.row || dowel?.row ? 'Nur einzeln löschen' : 'Löschen'}</button>
       </div>
     </aside>
   )

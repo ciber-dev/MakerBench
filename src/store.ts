@@ -1,14 +1,15 @@
 import { create } from 'zustand'
 import { brackets } from './model/catalog'
 import { demoProject, emptyProject, newWood } from './model/demo'
+import { createRow, editRow, reanchor, reflowRows, removeRow, splitRow, type Axis, type Span } from './model/rows'
 import { quatOf, eulerDeg, worldBox } from './model/geometry'
-import { uid, type Part, type Project, type Screw, type Vec3, type WoodPart } from './model/types'
+import { uid, type Dowel, type Part, type Project, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
 import { Quaternion, Vector3 } from 'three'
 import { parseProject, PREFIX } from './sync/storage'
 import { createSync, type SyncStatus } from './sync/sync'
 
-export type Tool = 'move' | 'rotate' | 'drill' | 'screw'
-export type Selection = { type: 'part' | 'screw'; id: string } | null
+export type Tool = 'move' | 'rotate' | 'drill' | 'screw' | 'dowel'
+export type Selection = { type: 'part' | 'screw' | 'dowel'; id: string } | null
 export type View = '3d' | 'cut' | 'list' | 'material' | 'screws'
 
 const CURRENT = 'makerbench.current'
@@ -37,6 +38,8 @@ interface State {
   saveError: boolean
   syncStatus: SyncStatus
   notice: string | null
+  /** Warum das letzte Antippen mit einem Werkzeug nichts bewirkt hat */
+  toolMiss: string | null
   update: (fn: (p: Project) => Project) => void
   undo: () => void
   redo: () => void
@@ -50,9 +53,17 @@ interface State {
   openNext: () => void
   patchPart: (id: string, patch: Partial<WoodPart> | { position?: Vec3; rotation?: Vec3; name?: string; bracketId?: string }) => void
   patchScrew: (id: string, patch: Partial<Screw>) => void
+  /** Aus einer Schraube oder Bohrung eine Reihe machen */
+  createRow: (id: string, span: Span, axis: Axis) => void
+  editRow: (rowId: string, patch: Partial<Pick<Row, 'count' | 'startGap' | 'endGap' | 'pitch'>>) => void
+  splitRow: (rowId: string) => void
+  removeRow: (rowId: string) => void
   addWood: (materialId: string) => void
   addBracket: (bracketId: string) => void
   addScrew: (s: Omit<Screw, 'id'>) => void
+  addDowel: (s: Omit<Dowel, 'id'>) => void
+  patchDowel: (id: string, patch: Partial<Dowel>) => void
+  setGlue: (key: string, glued: boolean) => void
   duplicate: () => void
   removeSelected: () => void
   rotate90: (axis: 0 | 1 | 2) => void
@@ -77,17 +88,19 @@ export const useStore = create<State>((set, get) => {
   }
 
   return {
-    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null,
+    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null, toolMiss: null,
     update: (fn) => set((s) => {
-      const project = fn(s.project)
-      return project === s.project ? s : { project, past: [...s.past.slice(-99), s.project], future: [] }
+      const next = fn(s.project)
+      if (next === s.project) return s
+      const project = reflowRows(reanchor(s.project, next))
+      return { project, past: [...s.past.slice(-99), s.project], future: [] }
     }),
     undo: () => set((s) => (s.past.length
       ? { project: s.past.at(-1)!, past: s.past.slice(0, -1), future: [s.project, ...s.future] } : s)),
     redo: () => set((s) => (s.future.length
       ? { project: s.future[0], future: s.future.slice(1), past: [...s.past, s.project] } : s)),
-    select: (selection) => set({ selection }),
-    setTool: (tool) => set({ tool }),
+    select: (selection) => set({ selection, toolMiss: null }),
+    setTool: (tool) => set({ tool, toolMiss: null }),
     setView: (view) => set({ view }),
     open: (project) => set({ project, past: [], future: [], selection: null, tool: 'move', view: '3d' }),
     openSaved: (id) => {
@@ -114,7 +127,28 @@ export const useStore = create<State>((set, get) => {
     patchPart: (id, patch) => get().update((p) => ({
       ...p, parts: p.parts.map((x) => (x.id === id ? ({ ...x, ...patch } as Part) : x)),
     })),
-    patchScrew: (id, patch) => get().update((p) => ({ ...p, screws: p.screws.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+    // Größe und Querlage gelten für die ganze Reihe
+    patchScrew: (id, patch) => get().update((p) => {
+      const rowId = p.screws.find((x) => x.id === id)?.row?.id
+      return { ...p, screws: p.screws.map((x) => (x.id === id || (rowId && x.row?.id === rowId) ? { ...x, ...patch } : x)) }
+    }),
+    createRow: (id, span, axis) => get().update((p) => createRow(p, id, span, axis)),
+    editRow: (rowId, patch) => {
+      get().update((p) => editRow(p, rowId, patch))
+      // Bei kleinerer Anzahl kann das ausgewählte Element weggefallen sein
+      const { selection: sel, project } = get()
+      if (!sel || sel.type === 'part') return
+      const items: (Screw | Dowel)[] = sel.type === 'screw' ? project.screws : project.dowels
+      if (items.some((x) => x.id === sel.id)) return
+      const last = items.findLast((x) => x.row?.id === rowId)
+      set({ selection: last ? { type: sel.type, id: last.id } : null })
+    },
+    splitRow: (rowId) => get().update((p) => splitRow(p, rowId)),
+    removeRow: (rowId) => {
+      get().update((p) => removeRow(p, rowId))
+      const { selection: sel, project } = get()
+      if (sel && sel.type !== 'part' && ![...project.screws, ...project.dowels].some((x) => x.id === sel.id)) set({ selection: null })
+    },
     addWood: (materialId) => {
       const m = get().project.materials.find((x) => x.id === materialId)!
       addPart(freeSpot(newWood({
@@ -129,20 +163,44 @@ export const useStore = create<State>((set, get) => {
       get().update((p) => ({ ...p, screws: [...p.screws, screw] }))
       set({ selection: { type: 'screw', id: screw.id } })
     },
+    addDowel: (s) => {
+      const dowel = { ...s, id: uid() }
+      get().update((p) => ({ ...p, dowels: [...p.dowels, dowel] }))
+      set({ selection: { type: 'dowel', id: dowel.id }, toolMiss: null })
+    },
+    patchDowel: (id, patch) => get().update((p) => {
+      const rowId = p.dowels.find((x) => x.id === id)?.row?.id
+      return { ...p, dowels: p.dowels.map((x) => (x.id === id || (rowId && x.row?.id === rowId) ? { ...x, ...patch } : x)) }
+    }),
+    setGlue: (key, glued) => get().update((p) => ({ ...p, glue: { ...p.glue, [key]: glued } })),
     duplicate: () => {
       const part = selectedPart()
       if (!part) return
       const copy = structuredClone(part)
       copy.id = uid()
-      if (copy.type === 'wood') copy.holes.forEach((h) => (h.id = uid()))
+      if (copy.type === 'wood') {
+        const rowIds = new Map<string, string>()
+        for (const h of copy.holes) {
+          h.id = uid()
+          if (!h.row) continue
+          if (!rowIds.has(h.row.id)) rowIds.set(h.row.id, uid())
+          h.row.id = rowIds.get(h.row.id)!
+        }
+      }
       addPart(freeSpot(copy))
     },
     removeSelected: () => {
       const { selection: s } = get()
       if (!s) return
-      get().update((p) => (s.type === 'screw'
-        ? { ...p, screws: p.screws.filter((x) => x.id !== s.id) }
-        : { ...p, parts: p.parts.filter((x) => x.id !== s.id), screws: p.screws.filter((x) => x.partId !== s.id) }))
+      get().update((p) => {
+        if (s.type === 'screw') return { ...p, screws: p.screws.filter((x) => x.id !== s.id) }
+        if (s.type === 'dowel') return { ...p, dowels: p.dowels.filter((x) => x.id !== s.id) }
+        return {
+          ...p, parts: p.parts.filter((x) => x.id !== s.id), screws: p.screws.filter((x) => x.partId !== s.id),
+          dowels: p.dowels.filter((x) => x.partId !== s.id),
+          glue: Object.fromEntries(Object.entries(p.glue).filter(([k]) => !k.split('|').includes(s.id))),
+        }
+      })
       set({ selection: null })
     },
     rotate90: (axis) => {

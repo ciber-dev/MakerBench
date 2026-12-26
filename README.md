@@ -1,6 +1,6 @@
 # MakerBench
 
-3D-Planung für Heimwerker als Webapp für PC und Tablet: Holzteile mit Gehrungen und Bohrungen, Winkel, Schrauben mit Größenempfehlung, Stückliste und optimierter Schnittplan.
+3D-Planung für Heimwerker als Webapp für PC und Tablet: Holzteile mit Gehrungen, Bohrungen und Lochreihen, Winkel, Schrauben mit Größenempfehlung (einzeln oder gleichmäßig verteilt), Holzdübel, Leimflächen, Stückliste und optimierter Schnittplan.
 
 ## Starten
 

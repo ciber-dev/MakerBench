@@ -29,6 +29,21 @@ export interface Material {
 
 export type Face = 'top' | 'bottom' | 'front' | 'back' | 'start' | 'end'
 
+/** Reihe aus Schrauben oder Bohrungen. Die Position entlang der Achse ergibt sich aus diesen Angaben. */
+export interface Row {
+  id: string
+  /** Lokale Achse des Teils: 0 = Länge, 1 = Dicke, 2 = Breite */
+  axis: 0 | 1 | 2
+  index: number
+  /** Mindestens 2 */
+  count: number
+  startGap: number
+  /** Im festen Raster ohne Wirkung */
+  endGap: number
+  /** Festes Raster ab startGap; ohne Angabe wird zwischen den Rändern gleichmäßig verteilt */
+  pitch?: number
+}
+
 export interface Hole {
   id: string
   face: Face
@@ -39,6 +54,7 @@ export interface Hole {
   depth: number | null
   /** Senkdurchmesser, 0 = keine Senkung */
   countersink: number
+  row?: Row
 }
 
 export interface EndCut {
@@ -93,6 +109,19 @@ export interface Screw extends ScrewSpec {
   direction: Vec3
   /** true = Größe folgt immer der Empfehlung */
   auto: boolean
+  row?: Row
+}
+
+/** Sitzt in der Fuge zwischen zwei Teilen: Position auf der Fläche des Teils, Richtung ins Gegenstück (lokal). */
+export interface Dowel {
+  id: string
+  partId: string
+  position: Vec3
+  direction: Vec3
+  d: number
+  length: number
+  auto: boolean
+  row?: Row
 }
 
 export type Objective = 'cost' | 'waste'
@@ -103,6 +132,9 @@ export interface Project {
   name: string
   parts: Part[]
   screws: Screw[]
+  dowels: Dowel[]
+  /** Abweichungen von der Vorgabe „gedübelt = geleimt“, je Teilepaar */
+  glue: Record<string, boolean>
   materials: Material[]
   kerf: number
   objective: Objective

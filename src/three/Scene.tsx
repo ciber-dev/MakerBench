@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { GizmoHelper, GizmoViewport, Grid, OrbitControls, TransformControls } from '@react-three/drei'
-import { Box3, MathUtils, Quaternion, Vector3, type Group, type Object3D, type Ray } from 'three'
+import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, type Object3D, type Ray } from 'three'
 import { bracketById } from '../model/catalog'
 import { dimsOf, eulerDeg, faceAt, faceFrame, matrixOf, snapDelta, worldBox } from '../model/geometry'
+import { analyseDowel, boresOf, glueJoints, jointBehind, type Bore, type GlueJoint } from '../model/joints'
 import { analyseScrew } from '../model/screws'
-import { uid, type Part, type Screw, type ScrewSpec, type Vec3 } from '../model/types'
+import { uid, type Dowel, type Part, type Screw, type ScrewSpec, type Vec3 } from '../model/types'
 import { useStore } from '../store'
 import { buildPart } from './partGeometry'
 
@@ -57,17 +58,55 @@ function ScrewMesh({ screw, spec, warn, selected }: { screw: Screw; spec: ScrewS
   )
 }
 
-function PartMesh({ part, attach, xray, blockClick }: {
-  part: Part; attach: ((o: Group | null) => void) | null; xray: boolean; blockClick: () => boolean
+function DowelMesh({ dowel }: { dowel: Dowel }) {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  const select = useStore((s) => s.select)
+  const a = analyseDowel(project, dowel)
+  const current = selection?.type === 'dowel' ? project.dowels.find((x) => x.id === selection.id) : undefined
+  const selected = current?.id === dowel.id
+  // Dübel stecken unsichtbar im Holz: ausgewählt scheinen sie samt ihrer Reihe durch
+  const shine = selected || (!!dowel.row && current?.row?.id === dowel.row.id)
+  const quat = useMemo(() =>
+    new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(...dowel.direction).normalize()), [dowel.direction])
+  return (
+    <group position={dowel.position} quaternion={quat}>
+      <mesh position-y={a.depthA ? a.length / 2 - (a.depthA - 1) : 0} renderOrder={shine ? 10 : 0} onClick={(e) => {
+        if (e.delta > 8) return
+        e.stopPropagation(); select({ type: 'dowel', id: dowel.id })
+      }}>
+        <cylinderGeometry args={[a.d / 2, a.d / 2, a.length, 20]} />
+        <meshStandardMaterial key={String(shine)} color={a.warnings.length ? '#d9480f' : selected ? ACCENT : shine ? '#58b3bd' : '#8a5a24'}
+          depthTest={!shine} transparent={shine} />
+      </mesh>
+    </group>
+  )
+}
+
+function GlueMesh({ joint, bold }: { joint: GlueJoint; bold: boolean }) {
+  const geo = useMemo(() => new BufferGeometry().setFromPoints(
+    joint.polygons.flatMap((p) => p.slice(2).flatMap((_, i) => [p[0], p[i + 1], p[i + 2]]))), [joint])
+  useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <mesh geometry={geo} raycast={() => null} renderOrder={5}>
+      <meshBasicMaterial color="#d6248a" transparent opacity={bold ? 0.6 : 0.4} side={2} depthTest={false} />
+    </mesh>
+  )
+}
+
+const NO_BORES: Bore[] = []
+
+function PartMesh({ part, attach, xray, blockClick, bores }: {
+  part: Part; bores: Bore[]; attach: ((o: Group | null) => void) | null; xray: boolean; blockClick: () => boolean
 }) {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const { materials } = project
   const geo = useMemo(() => {
     // Lage ist für die Form egal – sonst würde jedes Verschieben neu bohren
-    return buildPart(part, materials)
+    return buildPart(part, materials, bores)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part.type === 'wood' ? JSON.stringify([part.length, part.width, part.start, part.end, part.holes, part.materialId]) : part.bracketId, materials])
+  }, [part.type === 'wood' ? JSON.stringify([part.length, part.width, part.start, part.end, part.holes, part.materialId, bores]) : part.bracketId, materials])
   useEffect(() => () => { geo.solid.dispose(); geo.edges.dispose() }, [geo])
 
   const selected = selection?.type === 'part' && selection.id === part.id
@@ -89,6 +128,12 @@ function PartMesh({ part, attach, xray, blockClick }: {
         holes: [...part.holes, { d: last?.d ?? 8, depth: last ? last.depth : null, countersink: last?.countersink ?? 0, id: uid(), face, u, v }],
       })
       s.select({ type: 'part', id: part.id })
+    } else if (s.tool === 'dowel') {
+      if (part.type !== 'wood') return
+      const { normal } = faceAt(part, dimsOf(part, materials), local)
+      const joint = jointBehind(project, part, local.set(...(local.toArray().map((v) => round(v)) as Vec3)), normal.negate())
+      if (joint) s.addDowel({ partId: part.id, ...joint, d: 8, length: 40, auto: true })
+      else useStore.setState({ toolMiss: 'Hinter dieser Stelle liegt kein zweites Holzteil bündig an. Tippe außen auf ein Teil, hinter dem die Fuge liegt.' })
     } else if (s.tool === 'screw') {
       const hole = nearestBracketHole(project.parts, e.ray, e.distance)
       if (hole) {
@@ -121,6 +166,7 @@ function PartMesh({ part, attach, xray, blockClick }: {
         return <ScrewMesh key={s.id} screw={s} spec={a.effective} warn={a.advice.warnings.length > 0}
           selected={selection?.type === 'screw' && selection.id === s.id} />
       })}
+      {project.dowels.filter((w) => w.partId === part.id).map((w) => <DowelMesh key={w.id} dowel={w} />)}
     </group>
   )
 }
@@ -148,13 +194,17 @@ function Fit({ signal }: { signal: number }) {
   return null
 }
 
-export function Scene({ xray, fit }: { xray: boolean; fit: number }) {
+export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: number }) {
+  const dowels = useStore((s) => s.project.dowels)
+  const glueMap = useStore((s) => s.project.glue)
   const parts = useStore((s) => s.project.parts)
   const materials = useStore((s) => s.project.materials)
   const selection = useStore((s) => s.selection)
   const tool = useStore((s) => s.tool)
   const select = useStore((s) => s.select)
   const patchPart = useStore((s) => s.patchPart)
+  const bores = useMemo(() => boresOf({ parts, materials, dowels, glue: {} }), [parts, materials, dowels])
+  const glued = useMemo(() => (glue ? glueJoints({ parts, materials, dowels, glue: glueMap }).filter((j) => j.glued) : []), [glue, parts, materials, dowels, glueMap])
   const [target, setTarget] = useState<Group | null>(null)
   const gizmo = useRef<{ axis: string | null }>(null)
   const gizmoUsed = useRef(0)
@@ -193,8 +243,9 @@ export function Scene({ xray, fit }: { xray: boolean; fit: number }) {
       <Grid position={[0, -0.6, 0]} args={[10, 10]} infiniteGrid cellSize={100} sectionSize={1000} cellColor="#b3bfc0" sectionColor="#7f9092"
         fadeDistance={9000} cellThickness={0.7} sectionThickness={1.1} />
       {parts.map((p) => (
-        <PartMesh key={p.id} part={p} xray={xray} blockClick={blockClick} attach={p.id === part?.id ? setTarget : null} />
+        <PartMesh key={p.id} part={p} xray={xray} blockClick={blockClick} bores={bores.get(p.id) ?? NO_BORES} attach={p.id === part?.id ? setTarget : null} />
       ))}
+      {glued.map((j) => <GlueMesh key={j.key} joint={j} bold={j.a.id === part?.id || j.b.id === part?.id} />)}
       <OrbitControls makeDefault enableDamping={false} minDistance={60} maxDistance={15000} />
       <Fit signal={fit} />
       {showGizmo && (

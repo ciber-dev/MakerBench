@@ -15,6 +15,7 @@ const TOOLS: [Tool, string, string][] = [
   ['move', 'Bewegen', ''], ['rotate', 'Drehen', ''],
   ['drill', 'Bohren', 'Auf ein Holzteil tippen, um dort ein Loch zu setzen.'],
   ['screw', 'Schrauben', 'Auf ein Holzteil oder ein Winkelloch tippen. Die passende Schraube wird automatisch gewählt.'],
+  ['dowel', 'Dübeln', 'Außen auf ein Teil tippen, hinter dem ein anderes anliegt. Der Dübel sitzt unsichtbar in der Fuge.'],
 ]
 
 function ProjectMenu() {
@@ -59,14 +60,15 @@ function ProjectMenu() {
 }
 
 function Workspace() {
-  const { project, tool, setTool, addWood, addBracket, selection } = useStore()
+  const { project, tool, setTool, addWood, addBracket, selection, toolMiss } = useStore()
   const [xray, setXray] = useState(false)
+  const [glue, setGlue] = useState(false)
   const [fit, setFit] = useState(0)
   const hint = TOOLS.find(([t]) => t === tool)![2]
   return (
     <div className={selection ? 'workspace open' : 'workspace'}>
       <div className="stage">
-        <Scene xray={xray} fit={fit} />
+        <Scene xray={xray} glue={glue} fit={fit} />
         <div className="bar top">
           <select value="" aria-label="Teil hinzufügen" onChange={(e) => {
             const [type, id] = e.target.value.split('|')
@@ -83,10 +85,11 @@ function Workspace() {
           </div>
           <div className="group">
             <button aria-pressed={xray} onClick={() => setXray(!xray)}>Durchsicht</button>
+            <button aria-pressed={glue} onClick={() => setGlue(!glue)}>Leimflächen</button>
             <button onClick={() => setFit(fit + 1)}>Alles zeigen</button>
           </div>
         </div>
-        {hint && <p className="toolhint">{hint}</p>}
+        {(toolMiss ?? hint) && <p className={toolMiss ? 'toolhint miss' : 'toolhint'} role="status">{toolMiss ?? hint}</p>}
         {project.parts.length === 0 && <p className="toolhint">Leeres Projekt. Oben links ein Teil hinzufügen.</p>}
       </div>
       <Inspector />

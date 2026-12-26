@@ -45,6 +45,8 @@ button.danger { color: var(--danger); }
 .group button:first-child { border-radius: 7px 0 0 7px; margin: 0; } .group button:last-child { border-radius: 0 7px 7px 0; }
 .toolhint { position: absolute; left: 12px; bottom: 14px; max-width: min(420px, 60%); padding: 9px 13px; background: var(--brand); color: #fff; border-radius: 7px; pointer-events: none; }
 
+.toolhint.miss { background: #8f3413; }
+
 .inspector { width: 350px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 0 14px 20px; }
 .inspector > header { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
 .inspector h2 { font-size: 18px; overflow: hidden; text-overflow: ellipsis; }

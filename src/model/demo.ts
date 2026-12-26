@@ -1,5 +1,5 @@
 import { defaultMaterials } from './catalog'
-import { uid, type BracketPart, type EndCut, type Project, type Screw, type Vec3, type WoodPart } from './types'
+import { uid, type BracketPart, type Dowel, type EndCut, type Project, type Screw, type Vec3, type WoodPart } from './types'
 
 export const straight = (): EndCut => ({ miter: 0, bevel: 0 })
 
@@ -9,7 +9,7 @@ export const newWood = (p: Partial<WoodPart> & Pick<WoodPart, 'materialId' | 'le
 })
 
 export const emptyProject = (name = 'Neues Projekt'): Project => ({
-  version: 1, id: uid(), name, parts: [], screws: [], materials: defaultMaterials(), kerf: 3, objective: 'cost',
+  version: 1, id: uid(), name, parts: [], screws: [], dowels: [], glue: {}, materials: defaultMaterials(), kerf: 3, objective: 'cost',
 })
 
 /** Beistelltisch 800×500×450: Gehrungsrahmen, Beine, Winkel, Platte von oben verschraubt. */
@@ -41,5 +41,10 @@ export function demoProject(): Project {
   for (const [x, z] of [[-250, 197.5], [0, 197.5], [250, 197.5], [-250, -197.5], [0, -197.5], [250, -197.5]]) {
     screws.push({ id: uid(), partId: top.id, position: [x, 9, z], direction: [0, -1, 0], d: 4, length: 50, head: 'senk', auto: true })
   }
-  return { ...project, parts: [...legs, ...rails, top, ...angles], screws }
+  // Gehrungsecken verdübelt: jeweils von der langen Leiste in die kurze
+  const s = Math.SQRT1_2
+  const dowels = [{ rail: rails[0], z: -s }, { rail: rails[1], z: s }].flatMap(({ rail, z }) => [-1, 1].map((x): Dowel => ({
+    id: uid(), partId: rail.id, position: [x * 347.5, 0, 0], direction: [x * s, 0, z], d: 8, length: 40, auto: true,
+  })))
+  return { ...project, dowels, parts: [...legs, ...rails, top, ...angles], screws }
 }

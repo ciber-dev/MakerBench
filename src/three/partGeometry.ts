@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { bracketById } from '../model/catalog'
 import { dimsOf, faceFrame, woodConvex } from '../model/geometry'
+import type { Bore } from '../model/joints'
 import type { Material, Part } from '../model/types'
 
 const evaluator = new Evaluator()
@@ -41,7 +42,7 @@ function subtract(base: BufferGeometry, tools: BufferGeometry[]) {
   return brush.geometry
 }
 
-export function buildPart(part: Part, materials: Material[]): { solid: BufferGeometry; edges: BufferGeometry } {
+export function buildPart(part: Part, materials: Material[], bores: Bore[] = []): { solid: BufferGeometry; edges: BufferGeometry } {
   if (part.type === 'bracket') {
     const b = bracketById(part.bracketId)
     const boxes = [new BoxGeometry(b.a, b.t, b.width).translate(b.a / 2, b.t / 2, 0)]
@@ -75,6 +76,10 @@ export function buildPart(part: Part, materials: Material[]): { solid: BufferGeo
       return p.clone().addScaledVector(f.u, Math.cos(a) * r).addScaledVector(f.v, Math.sin(a) * r)
     })
     if (h.face !== 'start' && h.face !== 'end') for (let i = 0; i < 24; i++) lines.push(rim[i], rim[i + 1])
+  }
+  for (const b of bores) {
+    const dir = new Vector3(...b.dir).normalize()
+    tools.push(drill(new Vector3(...b.point).addScaledVector(dir, -1), dir, b.depth + 1, b.d / 2))
   }
   const base = solid(verts)
   return { solid: tools.length ? subtract(base, tools) : base, edges: new BufferGeometry().setFromPoints(lines) }

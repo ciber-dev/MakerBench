@@ -1,34 +1,46 @@
 import { optimize, type Result } from '../optimizer/engine'
 import { bracketById } from './catalog'
-import { dimsOf, type Dims } from './geometry'
+import { dimsOf, faceFrame, type Dims } from './geometry'
+import { analyseDowel, boresOf, type Bore } from './joints'
 import { analyseScrew, screwLabel } from './screws'
 import type { EndCut, Material, Project, WoodPart } from './types'
 
 export interface Position { pos: number; parts: WoodPart[]; material: Material; dims: Dims }
 
 /**
- * Ein Teil ohne Bohrungen lässt sich um jede Achse wenden. Dabei tauschen Enden und Vorzeichen,
- * das Werkstück bleibt dasselbe – alle vier Lagen ergeben deshalb denselben Schlüssel.
+ * Dasselbe Werkstück kann gewendet verbaut sein. Alle vier Lagen (unverändert, um X, Y oder Z
+ * gedreht) ergeben denselben Schlüssel; Schnitte und Bohrungen drehen dabei mit.
  */
-function cutKey({ start, end, holes }: WoodPart) {
-  const flip = (c: EndCut, m: number, b: number) => [c.miter * m + 0, c.bevel * b + 0]
-  if (holes.length) return JSON.stringify([flip(start, 1, 1), flip(end, 1, 1)])
-  return [
-    [flip(start, 1, 1), flip(end, 1, 1)], [flip(start, -1, -1), flip(end, -1, -1)],
-    [flip(end, -1, 1), flip(start, -1, 1)], [flip(end, 1, -1), flip(start, 1, -1)],
-  ].map((v) => JSON.stringify(v)).sort()[0]
+function shapeKey(part: WoodPart, dims: Dims, bores: Bore[]) {
+  const r = (n: number) => Math.round(n * 10) / 10 + 0
+  const drills = [
+    ...part.holes.map((h) => {
+      const f = faceFrame(h.face, dims)
+      return { at: f.point(h.u, h.v).toArray(), dir: f.inward.toArray(), rest: [h.d, h.depth, h.countersink] }
+    }),
+    ...bores.map((b) => ({ at: b.point, dir: b.dir, rest: [b.d, b.depth, 0] })),
+  ]
+  const cut = (c: EndCut, m: number, b: number) => [c.miter * m + 0, c.bevel * b + 0]
+  return [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map((sign) => {
+    const [first, last] = sign[0] > 0 ? [part.start, part.end] : [part.end, part.start]
+    const turn = (v: number[]) => v.map((n, i) => r(n * sign[i]))
+    return JSON.stringify([
+      cut(first, sign[2], sign[1]), cut(last, sign[2], sign[1]),
+      drills.map((d) => JSON.stringify([turn(d.at), turn(d.dir), d.rest])).sort(),
+    ])
+  }).sort()[0]
 }
 
 /** Gleiche Teile zu einer Position zusammenfassen – dieselbe Nummer in Stückliste und Schnittplan. */
 export function positions(project: Project): Position[] {
   const map = new Map<string, Position>()
+  const bores = boresOf(project)
   for (const part of project.parts) {
     if (part.type !== 'wood') continue
     const material = project.materials.find((m) => m.id === part.materialId)
     if (!material) continue
     const dims = dimsOf(part, project.materials)
-    const holes = part.holes.map(({ id: _, ...h }) => JSON.stringify(h)).sort()
-    const key = JSON.stringify([part.materialId, dims, cutKey(part), holes])
+    const key = JSON.stringify([part.materialId, dims, shapeKey(part, dims, bores.get(part.id) ?? [])])
     const found = map.get(key)
     if (found) found.parts.push(part)
     else map.set(key, { pos: map.size + 1, parts: [part], material, dims })
@@ -62,6 +74,7 @@ export function hardware(project: Project) {
   }
   return {
     brackets: count(project.parts.flatMap((p) => (p.type === 'bracket' ? [bracketById(p.bracketId).name] : []))),
+    dowels: count(project.dowels.map((w) => { const a = analyseDowel(project, w); return `Holzdübel ${a.d}×${a.length}` })),
     screws: count(project.screws.map((s) => screwLabel(analyseScrew(project, s).effective))),
   }
 }
