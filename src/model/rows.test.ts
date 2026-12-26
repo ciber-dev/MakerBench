@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { emptyProject, newWood } from './demo'
 import { positions } from './lists'
-import { countFor, createRow, editRow, holeGroups, holeSpan, moveHole, overhangs, reflowRows, removeRow, rowSpacing, screwSpan, splitRow, toPitch } from './rows'
+import { centered, countFor, createRow, editRow, holeGroups, holeSpan, moveHole, overhangs, reflowRows, removeRow, rowSpacing, screwSpan, splitRow, toPitch } from './rows'
 import type { Hole, Project, Screw, WoodPart } from './types'
 
 const hole: Hole = { id: 'h', face: 'top', u: 507, v: 37, d: 5, depth: 12, countersink: 0 }
@@ -115,4 +115,19 @@ it('nummeriert Reihen und Löcher stabil', () => {
   const titles = (q: Project) => holeGroups(wood(q)).map((g) => `${g.nr} ${g.title} ${g.members.length}`)
   expect(titles(p)).toEqual(['1 Lochreihe 1 6', '2 Kabel 1'])
   expect(titles(editRow(p, wood(p).holes[0].row!.id, { count: 3 }))).toEqual(['1 Lochreihe 1 3', '2 Kabel 1'])
+})
+
+it('richtet eine verrutschte Reihe wieder mittig aus', () => {
+  const p = holeRow(setup()), id = wood(p).holes[0].row!.id
+  const fix = (q: Project) => {
+    const h = wood(q).holes[0], c = centered(holeSpan(q, wood(q), h, 0)!, h.row!)
+    return c && editRow(q, id, c)
+  }
+  expect(fix(p)).toBeNull()
+  const slipped = moveHole(p, 'a', 'h', 83.3, 37)
+  expect(us(slipped)[0]).toBe(83.3)
+  expect(us(fix(slipped)!)).toEqual(us(p))
+  // Im festen Raster bleibt der Abstand exakt, nur die Ränder werden gleich
+  const grid = fix(editRow(p, id, { pitch: 32, count: 10 }))!
+  expect([us(grid)[0], us(grid)[1], us(grid).at(-1)]).toEqual([356, 388, 644])
 })

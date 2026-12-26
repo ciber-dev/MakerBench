@@ -4,7 +4,7 @@ import { GizmoHelper, GizmoViewport, Grid, Html, OrbitControls, TransformControl
 import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, Plane, type Object3D, type PerspectiveCamera, type Ray } from 'three'
 import { bracketById } from '../model/catalog'
 import { dimsOf, eulerDeg, faceAt, faceFrame, matrixOf, snapDelta, worldBox } from '../model/geometry'
-import { holeGroups, moveHole } from '../model/rows'
+import { centered, holeGroups, holeKey, holeSpan, moveHole } from '../model/rows'
 import { analyseDowel, boresOf, glueJoints, jointBehind, type Bore, type GlueJoint } from '../model/joints'
 import { analyseScrew } from '../model/screws'
 import { uid, type Dowel, type Hole, type Part, type Screw, type ScrewSpec, type Vec3, type WoodPart } from '../model/types'
@@ -107,6 +107,18 @@ function HoleMarks({ part, holeId, onUse }: { part: WoodPart; holeId?: string; o
     stop.current = end
     latest.current = null
   }
+  /** Reihen rasten an ihrer Ausgangslinie und in der Mitte ein, damit sie nicht versehentlich verrutschen. */
+  function snapRow(to: { u: number; v: number }, at: Vector3) {
+    const from = part.holes.find((h) => h.id === holeId)
+    if (!from?.row) return to
+    const reach = 8 * mmPerPixel(camera as PerspectiveCamera, at, size.height)
+    const along = holeKey(project, part, from, from.row.axis), span = holeSpan(project, part, from, from.row.axis)
+    const center = span && centered(span, from.row)
+    const targets = { u: [from.u], v: [from.v] }
+    if (center) targets[along].unshift(from[along] + center.startGap - from.row.startGap)
+    const snap = (n: number, list: number[]) => list.find((t) => Math.abs(t - n) < reach) ?? n
+    return { u: snap(to.u, targets.u), v: snap(to.v, targets.v) }
+  }
   function move(e: ThreeEvent<PointerEvent>) {
     if (!stop.current || !frame) return
     e.stopPropagation()
@@ -114,8 +126,8 @@ function HoleMarks({ part, holeId, onUse }: { part: WoodPart; holeId?: string; o
     const plane = new Plane().setFromNormalAndCoplanarPoint(frame.inward.clone().transformDirection(m), frame.origin.clone().applyMatrix4(m))
     const hit = e.ray.intersectPlane(plane, new Vector3())
     if (!hit) return
-    const rel = hit.applyMatrix4(m.invert()).sub(frame.origin)
-    latest.current = { u: Math.round(rel.dot(frame.u)), v: Math.round(rel.dot(frame.v)) }
+    const rel = hit.clone().applyMatrix4(m.invert()).sub(frame.origin)
+    latest.current = snapRow({ u: Math.round(rel.dot(frame.u)), v: Math.round(rel.dot(frame.v)) }, hit)
     setDrag(latest.current)
     invalidate()
   }

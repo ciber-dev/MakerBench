@@ -89,6 +89,15 @@ export function toPitch(span: Span, row: Row, pitch: number): Partial<Row> {
   return { pitch, count: Math.min(MAX_ROW, Math.max(2, count)) }
 }
 
+/** Beide Randabstände angleichen, ohne Anzahl und Abstand zu ändern; null, wenn sie schon gleich sind. */
+export function centered(span: Span, row: Row): Pick<Row, 'startGap' | 'endGap'> | null {
+  const sum = row.pitch ? length(span) - reach(row) : row.startGap + row.endGap
+  if (sum < 0) return null
+  const startGap = Math.round(sum * 5) / 10
+  if (Math.abs(startGap - row.startGap) < 0.06) return null
+  return { startGap, endGap: row.pitch ? row.endGap : Math.round((sum - startGap) * 10) / 10 }
+}
+
 /** Im Raster kann eine Reihe über das Ende hinausragen, wenn das Teil nachträglich kürzer wird. */
 export const overhangs = (span: Span, row: Row) => !!row.pitch && row.startGap + reach(row) > length(span) + 0.05
 

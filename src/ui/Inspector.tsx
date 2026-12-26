@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { bracketById, brackets } from '../model/catalog'
 import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
 import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
-import { countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
+import { centered, countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
 import { uid } from '../model/types'
 import type { BracketPart, Dowel, EndCut, Face, Hole, Row, Screw, Vec3, WoodPart } from '../model/types'
@@ -66,6 +66,7 @@ function RowFields({ row, span, shelf }: { row: Row; span: Span | null; shelf?: 
   if (!span) return <p className="warn">Die Reihe liegt außerhalb des Teils.</p>
   const labels = SPREAD.find((o) => o.axis === row.axis)!
   const spacing = rowSpacing(span, row), size = span[1] - span[0]
+  const center = centered(span, row)
   const fits = Math.min(MAX_ROW, Math.max(2, Math.floor((size - row.startGap) / (row.pitch ?? 1) + 1e-6) + 1))
   return (
     <>
@@ -84,6 +85,7 @@ function RowFields({ row, span, shelf }: { row: Row; span: Span | null; shelf?: 
       </div>
       {overhangs(span, row) && <p className="warn">Die Reihe ragt über das Teil hinaus. Anzahl oder Raster verkleinern.</p>}
       <div className="buttons">
+        <button disabled={!center} onClick={() => center && editRow(row.id, center)}>Mittig ausrichten</button>
         <button onClick={() => splitRow(row.id)}>Reihe auflösen</button>
         <button className="danger" onClick={() => removeRow(row.id)}>Ganze Reihe löschen</button>
       </div>
