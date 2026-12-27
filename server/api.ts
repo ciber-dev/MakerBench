@@ -1,11 +1,6 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { ID, type Entry, type Store } from './store.ts'
 
-/** Gelöschte Projekte bleiben als Datei erhalten, damit andere Geräte die Löschung mitbekommen. */
-interface Entry { rev: number; updatedAt: string; deleted: boolean; project: { id: string; name: string } }
-
-const ID = /^[a-z0-9]{1,40}$/i
 const MAX_BODY = 10_000_000
 
 class HttpError extends Error {
@@ -27,24 +22,9 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 /** Bearbeitet /api/…; gibt false zurück, wenn die Anfrage nicht dazugehört. */
-export function createApi(dir: string) {
-  mkdirSync(dir, { recursive: true })
+export function createApi(store: Store) {
   const clients = new Set<ServerResponse>()
-  const file = (id: string) => join(dir, `${id}.json`)
-  const read = (id: string): Entry | null => {
-    let text: string
-    try { text = readFileSync(file(id), 'utf8') } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw e
-    }
-    return JSON.parse(text) as Entry
-  }
-  /** Erst daneben schreiben, dann umbenennen: ein Absturz hinterlässt nie eine halbe Datei. */
-  const write = (id: string, entry: Entry) => {
-    writeFileSync(`${file(id)}.tmp`, JSON.stringify(entry))
-    renameSync(`${file(id)}.tmp`, file(id))
-    for (const c of clients) c.write(`data: ${JSON.stringify({ id, rev: entry.rev })}\n\n`)
-  }
+  store.onWrite((id, rev) => { for (const c of clients) c.write(`data: ${JSON.stringify({ id, rev })}\n\n`) })
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
     res.end(JSON.stringify(body))
@@ -60,18 +40,12 @@ export function createApi(dir: string) {
       return
     }
     if (url.pathname === '/api/projects' && req.method === 'GET') {
-      const list = readdirSync(dir).filter((f) => f.endsWith('.json') && ID.test(f.slice(0, -5))).flatMap((f) => {
-        try {
-          const { rev, updatedAt, deleted } = read(f.slice(0, -5))!
-          return [{ id: f.slice(0, -5), rev, updatedAt, deleted }]
-        } catch (e) { console.error(`MakerBench: ${f} ist nicht lesbar`, e); return [] }
-      })
-      return json(res, 200, list)
+      return json(res, 200, store.list().map(({ id, rev, updatedAt, deleted }) => ({ id, rev, updatedAt, deleted })))
     }
     const id = url.pathname.match(/^\/api\/projects\/([^/]+)$/)?.[1]
     if (!id || !ID.test(id)) throw new HttpError(404, 'Unbekannte Adresse')
     if (req.method === 'GET') {
-      const entry = read(id)
+      const entry = store.read(id)
       if (!entry || entry.deleted) throw new HttpError(404, 'Projekt nicht gefunden')
       return json(res, 200, { rev: entry.rev, project: entry.project })
     }
@@ -81,17 +55,17 @@ export function createApi(dir: string) {
     let body: { baseRev?: unknown; project?: Entry['project'] & { parts?: unknown } }
     try { body = JSON.parse(await readBody(req)) } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, 'Ungültiges JSON') }
     // Ab hier synchron: zwischen Vergleich und Schreiben kommt keine andere Anfrage dazwischen
-    const entry = read(id)
+    const entry = store.read(id)
     if ((entry?.rev ?? 0) !== body?.baseRev) return json(res, 409, { rev: entry?.rev ?? 0 })
-    const next = { rev: (entry?.rev ?? 0) + 1, updatedAt: new Date().toISOString() }
+    let rev = 1
     if (req.method === 'DELETE') {
-      if (entry) write(id, { ...next, deleted: true, project: entry.project })
+      if (entry) rev = store.write(id, entry.project, true)
     } else {
       const p = body.project
       if (!p || p.id !== id || typeof p.name !== 'string' || !Array.isArray(p.parts)) throw new HttpError(400, 'Kein gültiges Projekt')
-      write(id, { ...next, deleted: false, project: p })
+      rev = store.write(id, p)
     }
-    json(res, 200, { rev: next.rev })
+    json(res, 200, { rev })
   }
 
   return (req: IncomingMessage, res: ServerResponse): boolean => {

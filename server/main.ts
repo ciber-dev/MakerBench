@@ -2,10 +2,14 @@ import { accessSync, constants, createReadStream, existsSync, mkdirSync, statSyn
 import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createApi } from './api.ts'
+import { openStore } from './store.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'dist')
+/** Gebündelt aus server/mcp.ts, weil der MCP-Zugang das Modell der App mitbenutzt */
+const mcpFile = join(root, 'dist-server', 'mcp.js')
 const data = resolve(process.env.MAKERBENCH_DATA ?? join(root, 'data'))
 const port = Number(process.env.PORT ?? 5173)
 const MIME: Record<string, string> = {
@@ -13,7 +17,7 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
 }
 
-if (!existsSync(join(dist, 'index.html'))) {
+if (!existsSync(join(dist, 'index.html')) || !existsSync(mcpFile)) {
   console.error('Die App ist noch nicht gebaut. Bitte zuerst „npm run build“ ausführen.')
   process.exit(1)
 }
@@ -24,10 +28,13 @@ try {
   console.error(`Keine Schreibrechte für den Projektordner ${data} (Benutzer ${process.getuid?.()}:${process.getgid?.()}). In Docker PUID/PGID in der .env anpassen.`)
   process.exit(1)
 }
-const api = createApi(data)
+const store = openStore(data)
+const api = createApi(store)
+const { createMcp } = await import(pathToFileURL(mcpFile).href) as typeof import('./mcp.ts')
+const mcp = createMcp(store)
 
 const server = createServer((req, res) => {
-  if (api(req, res)) return
+  if (api(req, res) || mcp(req, res)) return
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return }
   let path: string
   try { path = resolve(join(dist, decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname))) } catch { res.writeHead(400).end(); return }
@@ -56,5 +63,6 @@ server.listen(port, () => {
   for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) {
     if (a.family === 'IPv4' && !a.internal) console.log(`  Im Heimnetz:   http://${a.address}:${port}`)
   }
+  console.log(`  MCP-Server:    http://localhost:${port}/mcp`)
   console.log(`  Projekte in:   ${data}`)
 })

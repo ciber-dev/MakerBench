@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createApi } from '../../server/api.ts'
+import { openStore } from '../../server/store.ts'
 import { emptyProject } from '../model/demo'
 import type { Project } from '../model/types'
 import { PREFIX } from './storage'
@@ -13,7 +14,7 @@ import { createSync, type SyncStatus } from './sync'
 let server: Server, base: string, dir: string
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'makerbench-'))
-  const api = createApi(dir)
+  const api = createApi(openStore(dir))
   server = createServer((q, s) => { if (!api(q, s)) s.writeHead(404).end() })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`

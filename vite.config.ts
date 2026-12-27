@@ -2,13 +2,21 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { createApi } from './server/api.ts'
+import { openStore } from './server/store.ts'
+
+const isMcp = (req: { url?: string }) => req.url?.split('?')[0] === '/mcp'
 
 /** Derselbe Projektspeicher wie bei „npm start“, damit der Abgleich auch beim Entwickeln läuft. */
 const projectApi = (): Plugin => ({
   name: 'makerbench-api',
   configureServer(server) {
-    const api = createApi(process.env.MAKERBENCH_DATA ?? 'data')
-    server.middlewares.use((req, res, next) => { if (!api(req, res)) next() })
+    const store = openStore(process.env.MAKERBENCH_DATA ?? 'data')
+    const api = createApi(store)
+    server.middlewares.use((req, res, next) => {
+      if (api(req, res)) return
+      if (!isMcp(req)) { next(); return }
+      server.ssrLoadModule('/server/mcp.ts').then((m) => (m as typeof import('./server/mcp.ts')).createMcp(store)(req, res)).catch(next)
+    })
   },
 })
 
