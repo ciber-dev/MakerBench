@@ -14,6 +14,7 @@ const VIEWS: [View, string][] = [['3d', '3D-Plan'], ['cut', 'Schnittplan'], ['li
 const TOOLS: [Tool, string, string][] = [
   ['move', 'Bewegen', ''], ['rotate', 'Drehen', ''],
   ['drill', 'Bohren', 'Auf ein Holzteil tippen, um dort ein Loch zu setzen.'],
+  ['edge', 'Fräsen', 'Kante antippen, um sie mit dem eingestellten Profil zu fräsen. Nochmal antippen nimmt sie zurück.'],
   ['screw', 'Schrauben', 'Auf ein Holzteil oder ein Winkelloch tippen. Die passende Schraube wird automatisch gewählt.'],
   ['dowel', 'Dübeln', 'Außen auf ein Teil tippen, hinter dem ein anderes anliegt. Der Dübel sitzt unsichtbar in der Fuge.'],
   ['align', 'Ausrichten', ''],

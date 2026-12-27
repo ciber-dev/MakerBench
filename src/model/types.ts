@@ -66,6 +66,20 @@ export interface EndCut {
   bevel: number
 }
 
+export type EdgeKey = `${'top' | 'bottom'}-${'front' | 'back' | 'start' | 'end'}` | `${'front' | 'back'}-${'start' | 'end'}`
+
+/** Ein Durchgang mit der Kantenfräse: ein Profil auf beliebig vielen Kanten des Teils */
+export interface Route {
+  id: string
+  /** Abrunden, 45°-Fase oder Schräge mit eigenem Winkel */
+  kind: 'round' | 'chamfer' | 'bevel'
+  /** Radius bzw. Breite auf der Fläche */
+  size: number
+  /** Nur bei Schrägen: Maß auf der angrenzenden Seite */
+  depth: number
+  edges: EdgeKey[]
+}
+
 /** Lokale Achsen: X = Länge, Y = Dicke, Z = Breite; Ursprung in der Mitte. */
 export interface WoodPart {
   id: string
@@ -81,6 +95,8 @@ export interface WoodPart {
   start: EndCut
   end: EndCut
   holes: Hole[]
+  /** Fehlt bei Teilen aus älteren Versionen */
+  routes?: Route[]
 }
 
 /** Ursprung in der Außenecke: Schenkel A entlang +X, Schenkel B entlang +Y. */

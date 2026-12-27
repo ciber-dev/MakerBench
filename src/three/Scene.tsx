@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { GizmoHelper, GizmoViewport, Grid, Html, OrbitControls, TransformControls } from '@react-three/drei'
 import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, Plane, type Object3D, type PerspectiveCamera, type Ray } from 'three'
 import { bracketById } from '../model/catalog'
+import { edgeLine, nearestEdge } from '../model/edges'
 import { dimsOf, eulerDeg, faceAt, faceFrame, matrixOf, snapDelta, worldBox } from '../model/geometry'
 import { centered, holeGroups, holeKey, holeSpan, moveHole } from '../model/rows'
 import { analyseDowel, boresOf, glueJoints, jointBehind, type Bore, type GlueJoint } from '../model/joints'
@@ -170,6 +171,21 @@ function HoleMarks({ part, holeId, onUse }: { part: WoodPart; holeId?: string; o
   )
 }
 
+/** Hebt die Kanten der gewählten Fräsung hervor. */
+function RouteMarks({ part, routeId }: { part: WoodPart; routeId: string }) {
+  const materials = useStore((s) => s.project.materials)
+  const geo = useMemo(() => {
+    const dims = dimsOf(part, materials)
+    return new BufferGeometry().setFromPoints((part.routes?.find((r) => r.id === routeId)?.edges ?? []).flatMap((k) => edgeLine(part, dims, k)))
+  }, [part, routeId, materials])
+  useEffect(() => () => geo.dispose(), [geo])
+  return (
+    <lineSegments geometry={geo} position={part.position} rotation={part.rotation.map(MathUtils.degToRad) as Vec3} raycast={() => null} renderOrder={11}>
+      <lineBasicMaterial color="#d6248a" depthTest={false} transparent />
+    </lineSegments>
+  )
+}
+
 function ScrewMesh({ screw, spec, warn, selected }: { screw: Screw; spec: ScrewSpec; warn: boolean; selected: boolean }) {
   const select = useStore((s) => s.select)
   const quat = useMemo(() =>
@@ -243,7 +259,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
     // Lage ist für die Form egal – sonst würde jedes Verschieben neu bohren
     return buildPart(part, materials, bores)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [part.type === 'wood' ? JSON.stringify([part.length, part.width, part.start, part.end, part.holes, part.materialId, bores]) : part.bracketId, materials])
+  }, [part.type === 'wood' ? JSON.stringify([part.length, part.width, part.start, part.end, part.holes, part.routes, part.materialId, bores]) : part.bracketId, materials])
   useEffect(() => () => { geo.solid.dispose(); geo.edges.dispose() }, [geo])
 
   const selected = selection?.type === 'part' && selection.id === part.id
@@ -273,7 +289,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
     if (marking(e)) { s.mark(part.id); return }
     const local = e.point.clone().applyMatrix4(matrixOf(part).invert())
     // Vorhandene Löcher haben Vorrang; beim Bohren nur knapp, damit dicht daneben Platz bleibt
-    const known = s.tool === 'screw' || s.tool === 'dowel' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
+    const known = s.tool === 'screw' || s.tool === 'dowel' || s.tool === 'edge' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
     if (known) { s.select({ type: 'part', id: part.id, holeId: known.id }); return }
     if (s.tool === 'drill' && part.type === 'wood') {
       const dims = dimsOf(part, materials)
@@ -286,6 +302,14 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
         holes: [...part.holes, { d: last?.d ?? 8, depth: last ? last.depth : null, countersink: last?.countersink ?? 0, id, face, u, v }],
       })
       s.select({ type: 'part', id: part.id, holeId: id })
+    } else if (s.tool === 'edge') {
+      if (part.type !== 'wood') return
+      const { key, distance } = nearestEdge(part, dimsOf(part, materials), local)
+      // An einer schon gefrästen Kante liegt die Oberfläche weiter innen
+      const milled = part.routes?.find((r) => r.edges.includes(key))
+      const reach = 30 * mmPerPixel(e.camera as PerspectiveCamera, e.point, height) + (milled ? Math.max(milled.size, milled.depth) : 0)
+      if (distance <= reach) s.tapEdge(part.id, key)
+      else useStore.setState({ toolMiss: 'Näher an einer Kante tippen.' })
     } else if (s.tool === 'dowel') {
       if (part.type !== 'wood') return
       const { normal } = faceAt(part, dimsOf(part, materials), local)
@@ -417,6 +441,7 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
           rotationSnap={MathUtils.degToRad(5)} onObjectChange={snap}
           onMouseDown={() => { gizmoUsed.current = Infinity }} onMouseUp={commit} />
       )}
+      {part?.type === 'wood' && selection?.routeId && <RouteMarks part={part} routeId={selection.routeId} />}
       {part?.type === 'wood' && part.holes.length > 0 && tool !== 'align' && !alignTo && (
         <HoleMarks key={part.id} part={part} holeId={holeId} onUse={(busy) => { gizmoUsed.current = busy ? Infinity : performance.now() }} />
       )}

@@ -2,16 +2,17 @@ import { create } from 'zustand'
 import { brackets } from './model/catalog'
 import { demoProject, emptyProject, newWood } from './model/demo'
 import { createRow, editRow, moveHole, reanchor, reflowRows, removeRow, splitRow, type Axis, type Span } from './model/rows'
+import { maxRoute, routesFit, withRoute } from './model/edges'
 import { removePart } from './model/parts'
-import { quatOf, eulerDeg, worldBox } from './model/geometry'
-import { uid, type Dowel, type Part, type Project, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
+import { dimsOf, quatOf, eulerDeg, worldBox } from './model/geometry'
+import { uid, type Dowel, type Part, type EdgeKey, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
 import { Quaternion, Vector3 } from 'three'
 import { parseProject, PREFIX } from './sync/storage'
 import { createSync, type SyncStatus } from './sync/sync'
 
-export type Tool = 'move' | 'rotate' | 'drill' | 'screw' | 'dowel' | 'align'
-/** Bei einem Holzteil kann zusätzlich eine seiner Bohrungen ausgewählt sein. */
-export type Selection = { type: 'part' | 'screw' | 'dowel'; id: string; holeId?: string } | null
+export type Tool = 'move' | 'rotate' | 'drill' | 'edge' | 'screw' | 'dowel' | 'align'
+/** Bei einem Holzteil kann zusätzlich eine seiner Bohrungen oder Fräsungen ausgewählt sein. */
+export type Selection = { type: 'part' | 'screw' | 'dowel'; id: string; holeId?: string; routeId?: string } | null
 export type View = '3d' | 'cut' | 'list' | 'material' | 'screws'
 
 const CURRENT = 'makerbench.current'
@@ -44,6 +45,12 @@ interface State {
   toolMiss: string | null
   /** Zweites markiertes Teil: Das ausgewählte wird an diesem ausgerichtet */
   alignTo: string | null
+  /** Zuletzt benutzter Fräser, bleibt beim Wechsel zum nächsten Teil eingespannt */
+  bit: Pick<Route, 'kind' | 'size' | 'depth'>
+  /** Fräsung anlegen oder ändern und auswählen; was nicht aufs Teil passt, wird abgelehnt */
+  setRoute: (partId: string, route: Route) => void
+  /** Kante im Modell angetippt */
+  tapEdge: (partId: string, edge: EdgeKey) => void
   /** Teil zusätzlich markieren bzw. Markierung aufheben */
   mark: (id: string) => void
   swapMarked: () => void
@@ -96,7 +103,7 @@ export const useStore = create<State>((set, get) => {
   }
 
   return {
-    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null, toolMiss: null, alignTo: null,
+    project: loadInitial(), past: [], future: [], selection: null, tool: 'move', view: '3d', saveError: false, syncStatus: 'connecting', notice: null, toolMiss: null, alignTo: null, bit: { kind: 'round', size: 5, depth: 5 },
     update: (fn) => set((s) => {
       const next = fn(s.project)
       if (next === s.project) return s
@@ -154,6 +161,39 @@ export const useStore = create<State>((set, get) => {
       const rowId = p.screws.find((x) => x.id === id)?.row?.id
       return { ...p, screws: p.screws.map((x) => (x.id === id || (rowId && x.row?.id === rowId) ? { ...x, ...patch } : x)) }
     }),
+    setRoute: (partId, route) => {
+      const { project, patchPart } = get()
+      const part = project.parts.find((x) => x.id === partId)
+      if (part?.type !== 'wood') return
+      const next = withRoute(part, route)
+      if (route.size < 0.5 || route.depth < 0.5 || !routesFit(next, dimsOf(part, project.materials))) {
+        set({ toolMiss: 'Dafür ist an dieser Kante zu wenig Holz. Ein kleineres Maß wählen.' })
+        return
+      }
+      patchPart(partId, { routes: next.routes })
+      const { kind, size, depth } = route
+      set({ bit: { kind, size, depth }, selection: { type: 'part', id: partId, routeId: route.id }, toolMiss: null, alignTo: null })
+    },
+    tapEdge: (partId, edge) => {
+      const { project, selection, bit, setRoute, select } = get()
+      const part = project.parts.find((x) => x.id === partId)
+      if (part?.type !== 'wood') return
+      const routes = part.routes ?? [], owner = routes.find((r) => r.edges.includes(edge))
+      const active = selection?.id === partId ? routes.find((r) => r.id === selection.routeId) : undefined
+      if (active) {
+        setRoute(partId, { ...active, edges: owner === active ? active.edges.filter((k) => k !== edge) : [...active.edges, edge] })
+      } else if (owner) select({ type: 'part', id: partId, routeId: owner.id })
+      else {
+        const same = routes.find((r) => r.kind === bit.kind && r.size === bit.size && (r.kind !== 'bevel' || r.depth === bit.depth))
+        const route: Route = same ? { ...same, edges: [...same.edges, edge] } : { id: uid(), ...bit, edges: [edge] }
+        if (!same) {
+          // Der eingespannte Fräser kann für ein dünneres Teil zu groß sein
+          const dims = dimsOf(part, project.materials)
+          for (const f of ['size', 'depth'] as const) route[f] = Math.min(route[f], maxRoute(withRoute(part, route), dims, route, f))
+        }
+        setRoute(partId, route)
+      }
+    },
     createRow: (id, span, axis) => get().update((p) => createRow(p, id, span, axis)),
     moveHole: (partId, holeId, u, v) => get().update((p) => moveHole(p, partId, holeId, u, v)),
     editRow: (rowId, patch) => {
@@ -208,6 +248,7 @@ export const useStore = create<State>((set, get) => {
       const copy = structuredClone(part)
       copy.id = uid()
       if (copy.type === 'wood') {
+        for (const x of copy.routes ?? []) x.id = uid()
         const rowIds = new Map<string, string>()
         for (const h of copy.holes) {
           h.id = uid()
@@ -225,6 +266,11 @@ export const useStore = create<State>((set, get) => {
       const hole = owner?.type === 'wood' ? owner.holes.find((h) => h.id === s.holeId) : undefined
       if (owner?.type === 'wood' && hole) {
         get().patchPart(owner.id, { holes: owner.holes.filter((h) => (hole.row ? h.row?.id !== hole.row.id : h !== hole)) })
+        set({ selection: { type: 'part', id: owner.id } })
+        return
+      }
+      if (owner?.type === 'wood' && owner.routes?.some((x) => x.id === s.routeId)) {
+        get().patchPart(owner.id, { routes: owner.routes.filter((x) => x.id !== s.routeId) })
         set({ selection: { type: 'part', id: owner.id } })
         return
       }
