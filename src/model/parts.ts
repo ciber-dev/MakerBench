@@ -6,6 +6,7 @@ import type { Material, Project, WoodPart } from './types'
 export const removePart = (p: Project, id: string): Project => ({
   ...p, parts: p.parts.filter((x) => x.id !== id), screws: p.screws.filter((x) => x.partId !== id),
   dowels: p.dowels.filter((x) => x.partId !== id),
+  hinges: p.hinges.filter((x) => x.partId !== id),
   glue: Object.fromEntries(Object.entries(p.glue).filter(([k]) => !k.split('|').includes(id))),
 })
 

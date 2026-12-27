@@ -2,6 +2,7 @@ import { optimize, type Result } from '../optimizer/engine'
 import { bracketById } from './catalog'
 import { dimsOf, faceFrame, type Dims } from './geometry'
 import { turnEdge } from './edges'
+import { analyseHinge } from './hinges'
 import { analyseDowel, boresOf, type Bore } from './joints'
 import { analyseScrew, screwLabel } from './screws'
 import type { EndCut, Material, Project, WoodPart } from './types'
@@ -69,6 +70,7 @@ export function cutPlan(project: Project): MaterialPlan[] {
 }
 
 export function hardware(project: Project) {
+  const hinges = project.hinges.map((h) => analyseHinge(project, h))
   const count = (names: string[]) => {
     const m = new Map<string, number>()
     names.forEach((n) => m.set(n, (m.get(n) ?? 0) + 1))
@@ -76,7 +78,11 @@ export function hardware(project: Project) {
   }
   return {
     brackets: count(project.parts.flatMap((p) => (p.type === 'bracket' ? [bracketById(p.bracketId).name] : []))),
+    hinges: count(hinges.map((h) => h.title)),
     dowels: count(project.dowels.map((w) => { const a = analyseDowel(project, w); return `Holzdübel ${a.d}×${a.length}` })),
-    screws: count(project.screws.map((s) => screwLabel(analyseScrew(project, s).effective))),
+    screws: count([
+      ...project.screws.map((s) => screwLabel(analyseScrew(project, s).effective)),
+      ...hinges.flatMap((h) => Array<string>(h.screws).fill(screwLabel(h.screw))),
+    ]),
   }
 }

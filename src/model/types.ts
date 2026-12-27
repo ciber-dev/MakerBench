@@ -142,6 +142,26 @@ export interface Dowel {
   row?: Row
 }
 
+/** Sitzt an der Kante einer Tür oder Klappe; die Korpusseite wird aus der Lage der Teile ermittelt. */
+export interface Hinge {
+  id: string
+  /** Tür oder Klappe */
+  partId: string
+  /** Topfscharnier oder Scharnier mit zwei Lappen */
+  kind: 'cup' | 'butt'
+  /** Nur bei Lappen: außen aufgeschraubt oder in der Fuge */
+  mount: 'outside' | 'between'
+  /** Mitte auf der Schmalseite der Tür, Richtung ins Holz (lokal) */
+  position: Vec3
+  direction: Vec3
+  /** Topfdurchmesser bzw. Länge des Scharniers, gilt nur ohne auto */
+  size: number
+  auto: boolean
+  /** Holz zwischen Türkante und Topf; ohne Angabe passend zum Aufschlag */
+  cupGap?: number
+  row?: Row
+}
+
 export type Objective = 'cost' | 'waste'
 
 export interface Project {
@@ -151,6 +171,7 @@ export interface Project {
   parts: Part[]
   screws: Screw[]
   dowels: Dowel[]
+  hinges: Hinge[]
   /** Abweichungen von der Vorgabe „gedübelt = geleimt“, je Teilepaar */
   glue: Record<string, boolean>
   materials: Material[]

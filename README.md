@@ -1,6 +1,6 @@
 # MakerBench
 
-3D-Planung für Heimwerker als Webapp für PC und Tablet: Holzteile mit Gehrungen, Bohrungen und Lochreihen, gefräste Kanten (rund, Fase, Schräge), Winkel, Schrauben mit Größenempfehlung (einzeln oder gleichmäßig verteilt), Holzdübel, Leimflächen, Ausrichten zweier Teile aneinander, Stückliste und optimierter Schnittplan.
+3D-Planung für Heimwerker als Webapp für PC und Tablet: Holzteile mit Gehrungen, Bohrungen und Lochreihen, gefräste Kanten (rund, Fase, Schräge), Winkel, Schrauben mit Größenempfehlung (einzeln oder gleichmäßig verteilt), Holzdübel, Topf- und normale Scharniere, Leimflächen, Ausrichten zweier Teile aneinander, Stückliste und optimierter Schnittplan.
 
 ## Starten
 
@@ -48,7 +48,7 @@ Als App installieren und offline nutzen geht nur, wenn die App über HTTPS (oder
 
 ## Mit Claude planen (MCP)
 
-Der Server bringt unter `/mcp` einen MCP-Server (Streamable HTTP) mit. Darüber kann Claude Projekte lesen, anlegen und ändern: Teile, Bohrungen, gefräste Kanten, Schrauben, Dübel, Winkel, Leim, Stückliste und Schnittplan. Änderungen erscheinen sofort auf allen Geräten. Projekte löschen kann Claude nicht.
+Der Server bringt unter `/mcp` einen MCP-Server (Streamable HTTP) mit. Darüber kann Claude Projekte lesen, anlegen und ändern: Teile, Bohrungen, gefräste Kanten, Schrauben, Dübel, Winkel, Scharniere, Leim, Stückliste und Schnittplan. Änderungen erscheinen sofort auf allen Geräten. Projekte löschen kann Claude nicht.
 
 In Claude Code einrichten (Adresse der NAS oder `localhost:5173` bei `npm start`):
 
@@ -79,4 +79,5 @@ Maße in mm, Winkel in Grad. Lokale Achsen eines Holzteils: X = Länge, Y = Dick
 - Die Preise im Startkatalog sind Beispielwerte. Beschläge und Schrauben werden nicht eingepreist.
 - Der Optimierer ist eine Heuristik: sehr gut, aber bei großen Projekten ohne Optimalitätsbeweis.
 - Gefräste Kanten zählen bei Leimflächen, Überschneidungen und Schrauben nicht mit; dort gilt das ungefräste Teil.
+- Scharniere rechnen mit üblichen Maßen. Vor dem Bohren mit dem Datenblatt des gekauften Scharniers vergleichen.
 - Schraubenempfehlungen sind Faustregeln für Möbel und Hobbybau, kein statischer Nachweis.

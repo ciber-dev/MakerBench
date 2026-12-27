@@ -28,7 +28,7 @@ interface DrillLine { face: Face; u: number; v: number; d: number; depth: number
 function drillRows(part: WoodPart, bores: Bore[]) {
   const all: DrillLine[] = [
     ...holeGroups(part).flatMap((g) => g.members.map((h) => ({ ...h, purpose: g.title, slanted: false, rowKey: h.row?.id }))),
-    ...bores.map((b) => ({ ...b, countersink: 0, purpose: 'Dübel' })),
+    ...bores.map((b) => ({ ...b, countersink: 0, purpose: b.purpose ?? 'Dübel' })),
   ]
   const seen = new Set<string>()
   return all.flatMap((h): { hole: DrillLine; count: number; step: number; along?: 'u' | 'v' }[] => {
@@ -90,7 +90,7 @@ export function Lists() {
             const at = (key: 'u' | 'v', from: string) => (along === key
               ? `erstes Loch ${nf(h[key])} mm ${from}, dann alle ${nf(step)} mm` : `${nf(h[key])} mm ${from}`)
             return (
-              <tr key={i}>
+              <tr key={`${p.pos}-${i}`}>
                 <td><b>{p.pos}</b></td><td>{count}</td><td>{FACES.find(([k]) => k === h.face)![1]}</td>
                 <td>{at('u', uFrom)}; {at('v', vFrom)}{h.slanted && ' (auf der Schnittfläche gemessen, rechtwinklig dazu bohren)'}</td>
                 <td>{h.purpose}</td>
@@ -123,8 +123,8 @@ export function Lists() {
       <div className="columns">
         <div>
           <h2>Beschläge und Schrauben</h2>
-          {hw.brackets.length + hw.dowels.length + hw.screws.length === 0 ? <p className="empty">Keine geplant.</p> : (
-            <ul className="shopping">{[...hw.brackets, ...hw.dowels, ...hw.screws].map(([n, c]) => <li key={n}><b>{c}×</b> {n}</li>)}</ul>
+          {hw.brackets.length + hw.hinges.length + hw.dowels.length + hw.screws.length === 0 ? <p className="empty">Keine geplant.</p> : (
+            <ul className="shopping">{[...hw.brackets, ...hw.hinges, ...hw.dowels, ...hw.screws].map(([n, c]) => <li key={n}><b>{c}×</b> {n}</li>)}</ul>
           )}
         </div>
         {pre.size > 0 && <div>

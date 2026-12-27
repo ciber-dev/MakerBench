@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { dimsOf, faceAt, faceFrame, lineConvex, matrixOf, woodConvex } from './geometry'
-import { uid, type Dowel, type Hole, type Project, type Row, type Screw, type Vec3, type WoodPart } from './types'
+import { uid, type Dowel, type Hinge, type Hole, type Project, type Row, type Screw, type Vec3, type WoodPart } from './types'
 
 /** Die Randabstände dürfen höchstens diesen Anteil der Strecke belegen, sonst bleibt nichts zum Verteilen. */
 const MAX_GAPS = 0.8
@@ -23,7 +23,7 @@ function spanAt(project: Model, part: WoodPart, point: Vector3, inward: Vector3,
   return hit && [o.getComponent(axis) + hit[0], o.getComponent(axis) + hit[1]]
 }
 
-export function screwSpan(project: Model, screw: Screw, axis: Axis): Span | null {
+export function screwSpan(project: Model, screw: Pick<Screw, 'partId' | 'position' | 'direction'>, axis: Axis): Span | null {
   const part = project.parts.find((p) => p.id === screw.partId)
   return part?.type === 'wood' ? spanAt(project, part, new Vector3(...screw.position), new Vector3(...screw.direction), axis) : null
 }
@@ -102,11 +102,11 @@ export function centered(span: Span, row: Row): Pick<Row, 'startGap' | 'endGap'>
 export const overhangs = (span: Span, row: Row) => !!row.pitch && row.startGap + reach(row) > length(span) + 0.05
 
 /**
- * Ändert ein Teil seine Maße oder Schnitte, bleiben Schrauben und Dübel auf ihrer Fläche sitzen,
+ * Ändert ein Teil seine Maße oder Schnitte, bleiben Schrauben, Dübel und Scharniere auf ihrer Fläche sitzen,
  * statt in der Luft oder im Holz zu hängen.
  */
 export function reanchor(prev: Project, next: Project): Project {
-  const moved = new Map<string, (s: Screw | Dowel) => Pick<Screw, 'position' | 'direction'>>()
+  const moved = new Map<string, (s: Screw | Dowel | Hinge) => Pick<Screw, 'position' | 'direction'>>()
   for (const part of next.parts) {
     const old = prev.parts.find((p) => p.id === part.id)
     if (part.type !== 'wood' || old?.type !== 'wood') continue
@@ -123,17 +123,17 @@ export function reanchor(prev: Project, next: Project): Project {
     })
   }
   if (!moved.size) return next
-  const fix = <T extends Screw | Dowel>(items: T[]) => items.map((s) => {
+  const fix = <T extends Screw | Dowel | Hinge>(items: T[]) => items.map((s) => {
     const move = moved.get(s.partId)
     return move ? { ...s, ...move(s) } : s
   })
-  return { ...next, screws: fix(next.screws), dowels: fix(next.dowels) }
+  return { ...next, screws: fix(next.screws), dowels: fix(next.dowels), hinges: fix(next.hinges) }
 }
 
 /** Setzt alle Reihen auf ihre Sollposition; ohne Änderung kommt dasselbe Objekt zurück. */
 export function reflowRows(project: Project): Project {
   let changed = false
-  const shift = <T extends Screw | Dowel>(s: T, span: Span | null | undefined): T => {
+  const shift = <T extends Screw | Dowel | Hinge>(s: T, span: Span | null | undefined): T => {
     if (!s.row || !span) return s
     const { axis } = s.row, at = place(span, s.row)
     if (at === s.position[axis]) return s
@@ -142,6 +142,7 @@ export function reflowRows(project: Project): Project {
   }
   const screws = project.screws.map((s) => shift(s, s.row && screwSpan(project, s, s.row.axis)))
   const dowels = project.dowels.map((s) => shift(s, s.row && dowelSpan(project, s, s.row.axis)))
+  const hinges = project.hinges.map((s) => shift(s, s.row && screwSpan(project, s, s.row.axis)))
   const parts = project.parts.map((part) => {
     if (part.type !== 'wood' || !part.holes.some((h) => h.row)) return part
     let moved = false
@@ -159,7 +160,7 @@ export function reflowRows(project: Project): Project {
     changed = true
     return { ...part, holes }
   })
-  return changed ? { ...project, screws, dowels, parts } : project
+  return changed ? { ...project, screws, dowels, hinges, parts } : project
 }
 
 /** Änderung auf alle Listen anwenden, in denen Reihen vorkommen: Schrauben und Bohrungen je Teil. */
@@ -168,6 +169,7 @@ function mapLists(project: Project, fn: <T extends Item>(items: T[]) => T[]): Pr
     ...project,
     screws: fn(project.screws),
     dowels: fn(project.dowels),
+    hinges: fn(project.hinges),
     parts: project.parts.map((p) => {
       if (p.type !== 'wood') return p
       const holes = fn(p.holes)

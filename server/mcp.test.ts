@@ -86,6 +86,20 @@ it('ändert, richtet aus und meldet Überschneidungen', async () => {
   expect(aligned.overlaps).toEqual([])
 })
 
+it('schlägt eine Tür an und entfernt die Scharniere wieder', async () => {
+  const { projectId, side } = await corner()
+  // Tür steht vor der Seite: Länge nach oben, Dicke nach vorne
+  const { parts: [door] } = await call('add_parts', { projectId, parts: [
+    { type: 'wood', name: 'Tür', materialId: 'leimholz-18', length: 800, width: 400, position: [200, 400, 159], rotation: [90, 90, 0] },
+  ] })
+  const results = await Promise.all(['front', 'back'].map((s) => raw('add_hinges', { projectId, doorId: door.id, side: s, kind: 'cup' })))
+  expect(results.filter((x) => x.error)).toHaveLength(1)
+  const [set] = JSON.parse(results.find((x) => !x.error)!.text)
+  expect(set).toMatchObject({ bodyIds: [side], overlay: [18], warnings: [] })
+  expect((await call('get_lists', { projectId })).hinges).toEqual([{ name: 'Topfscharnier 35 mm, Vollaufschlag', count: 2 }])
+  expect((await call('remove_items', { projectId, ids: set.ids })).removed.hinges).toBe(2)
+})
+
 it('fräst Kanten und nimmt sie zurück', async () => {
   const { projectId, side, shelf } = await corner()
   const edges = ['top-front', 'bottom-front']

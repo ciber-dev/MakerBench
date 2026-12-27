@@ -9,6 +9,6 @@ export function parseProject(text: string): Project {
     && p.parts.every((x) => [...x.position, ...x.rotation].every(Number.isFinite) && (x.type === 'bracket' || (x.start && x.end && Array.isArray(x.holes))))
     && p.materials.every((m) => Array.isArray(m.stocks))
   if (!ok) throw new Error('Das ist keine gültige MakerBench-Datei.')
-  // Projekte aus älteren Versionen kennen Dübel und Leim noch nicht
-  return { ...p, dowels: p.dowels ?? [], glue: p.glue ?? {} }
+  // Projekte aus älteren Versionen kennen Dübel, Scharniere und Leim noch nicht
+  return { ...p, dowels: p.dowels ?? [], hinges: p.hinges ?? [], glue: p.glue ?? {} }
 }

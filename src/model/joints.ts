@@ -1,5 +1,6 @@
 import { Matrix4, Vector3 } from 'three'
 import { convexesOf, dimsOf, faceAt, faceFrame, lineConvex, matrixOf, woodConvex, worldBox, type Convex } from './geometry'
+import { analyseHinge } from './hinges'
 import { materialOf } from './screws'
 import type { Dowel, Face, Material, Project, Vec3, WoodPart } from './types'
 
@@ -105,13 +106,13 @@ export function analyseDowel(project: Model, dowel: Dowel): DowelAnalysis {
   }
 }
 
-/** Dübelloch in einem Teil. Auf schrägen Schnittflächen steht es rechtwinklig zur Fläche. */
-export interface Bore { face: Face; point: Vec3; dir: Vec3; u: number; v: number; d: number; depth: number; slanted: boolean; rowKey?: string }
+/** Dübel- oder Scharnierloch in einem Teil. Auf schrägen Schnittflächen steht es rechtwinklig zur Fläche. */
+export interface Bore { face: Face; point: Vec3; dir: Vec3; u: number; v: number; d: number; depth: number; slanted: boolean; rowKey?: string; /** Fehlt bei Dübeln */ purpose?: string }
 
-export function boresOf(project: Model): Map<string, Bore[]> {
+export function boresOf(project: Model & Pick<Project, 'hinges'>): Map<string, Bore[]> {
   const map = new Map<string, Bore[]>()
   const r = (n: number) => Math.round(n * 10) / 10 + 0
-  const add = (part: WoodPart, point: Vector3, dir: Vector3, d: number, depth: number, rowId?: string) => {
+  const add = (part: WoodPart, point: Vector3, dir: Vector3, d: number, depth: number, rowId?: string, purpose?: string) => {
     if (depth <= 0) return
     const dims = dimsOf(part, project.materials), { face, normal } = faceAt(part, dims, point)
     const f = faceFrame(face, dims), rel = point.clone().sub(f.origin)
@@ -121,7 +122,7 @@ export function boresOf(project: Model): Map<string, Bore[]> {
     const list = map.get(part.id) ?? []
     list.push({
       face, point: point.toArray().map(r) as Vec3, dir: dir.toArray().map((v) => Math.round(v * 1e6) / 1e6 + 0) as Vec3,
-      u: r(along(f.u)), v: r(along(f.v)), d, depth: r(depth), slanted, rowKey: rowId,
+      u: r(along(f.u)), v: r(along(f.v)), d, depth: r(depth), slanted, rowKey: rowId, purpose,
     })
     map.set(part.id, list)
   }
@@ -130,6 +131,11 @@ export function boresOf(project: Model): Map<string, Bore[]> {
     if (!a.base || !owner) continue
     add(owner, new Vector3(...w.position), new Vector3(...w.direction).negate(), a.d, a.depthA, w.row?.id)
     add(a.base.part, a.base.point, a.base.dir, a.d, a.depthB, w.row?.id)
+  }
+  for (const h of project.hinges) {
+    for (const b of analyseHinge(project, h).bores) {
+      add(b.part, b.point, b.dir, b.d, b.depth, h.row && `${h.row.id}:${b.role}`, b.role === 'Topf' ? 'Scharniertopf' : 'Scharnierschraube vorbohren')
+    }
   }
   return map
 }

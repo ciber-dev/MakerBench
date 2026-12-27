@@ -9,7 +9,7 @@ export const newWood = (p: Partial<WoodPart> & Pick<WoodPart, 'materialId' | 'le
 })
 
 export const emptyProject = (name = 'Neues Projekt'): Project => ({
-  version: 1, id: uid(), name, parts: [], screws: [], dowels: [], glue: {}, materials: defaultMaterials(), kerf: 3, objective: 'cost',
+  version: 1, id: uid(), name, parts: [], screws: [], dowels: [], hinges: [], glue: {}, materials: defaultMaterials(), kerf: 3, objective: 'cost',
 })
 
 /** Beistelltisch 800×500×450: Gehrungsrahmen, Beine, Winkel, Platte von oben verschraubt. */

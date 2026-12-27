@@ -3,16 +3,17 @@ import { brackets } from './model/catalog'
 import { demoProject, emptyProject, newWood } from './model/demo'
 import { createRow, editRow, moveHole, reanchor, reflowRows, removeRow, splitRow, type Axis, type Span } from './model/rows'
 import { maxRoute, routesFit, withRoute } from './model/edges'
+import { addHingeSet, hingeSideAt } from './model/hinges'
 import { removePart } from './model/parts'
 import { dimsOf, quatOf, eulerDeg, worldBox } from './model/geometry'
-import { uid, type Dowel, type Part, type EdgeKey, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
+import { uid, type Dowel, type Hinge, type Part, type EdgeKey, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
 import { Quaternion, Vector3 } from 'three'
 import { parseProject, PREFIX } from './sync/storage'
 import { createSync, type SyncStatus } from './sync/sync'
 
-export type Tool = 'move' | 'rotate' | 'drill' | 'edge' | 'screw' | 'dowel' | 'align'
+export type Tool = 'move' | 'rotate' | 'drill' | 'edge' | 'screw' | 'dowel' | 'hinge' | 'align'
 /** Bei einem Holzteil kann zusätzlich eine seiner Bohrungen oder Fräsungen ausgewählt sein. */
-export type Selection = { type: 'part' | 'screw' | 'dowel'; id: string; holeId?: string; routeId?: string } | null
+export type Selection = { type: 'part' | 'screw' | 'dowel' | 'hinge'; id: string; holeId?: string; routeId?: string } | null
 export type View = '3d' | 'cut' | 'list' | 'material' | 'screws'
 
 const CURRENT = 'makerbench.current'
@@ -78,6 +79,9 @@ interface State {
   addScrew: (s: Omit<Screw, 'id'>) => void
   addDowel: (s: Omit<Dowel, 'id'>) => void
   patchDowel: (id: string, patch: Partial<Dowel>) => void
+  /** Tür angetippt: ganzen Satz Scharniere an die nächstgelegene Kante setzen */
+  addHinges: (partId: string, at: Vector3) => void
+  patchHinge: (id: string, patch: Partial<Hinge>) => void
   setGlue: (key: string, glued: boolean) => void
   duplicate: () => void
   removeSelected: () => void
@@ -207,7 +211,7 @@ export const useStore = create<State>((set, get) => {
         set({ selection: { ...sel, holeId: part.holes.findLast((h) => h.row?.id === rowId)?.id } })
         return
       }
-      const items: (Screw | Dowel)[] = sel.type === 'screw' ? project.screws : project.dowels
+      const items: (Screw | Dowel | Hinge)[] = { screw: project.screws, dowel: project.dowels, hinge: project.hinges }[sel.type]
       if (items.some((x) => x.id === sel.id)) return
       const last = items.findLast((x) => x.row?.id === rowId)
       set({ selection: last ? { type: sel.type, id: last.id } : null })
@@ -216,7 +220,7 @@ export const useStore = create<State>((set, get) => {
     removeRow: (rowId) => {
       get().update((p) => removeRow(p, rowId))
       const { selection: sel, project } = get()
-      if (sel && sel.type !== 'part' && ![...project.screws, ...project.dowels].some((x) => x.id === sel.id)) set({ selection: null })
+      if (sel && sel.type !== 'part' && ![...project.screws, ...project.dowels, ...project.hinges].some((x) => x.id === sel.id)) set({ selection: null })
     },
     addWood: (materialId) => {
       const m = get().project.materials.find((x) => x.id === materialId)!
@@ -240,6 +244,23 @@ export const useStore = create<State>((set, get) => {
     patchDowel: (id, patch) => get().update((p) => {
       const rowId = p.dowels.find((x) => x.id === id)?.row?.id
       return { ...p, dowels: p.dowels.map((x) => (x.id === id || (rowId && x.row?.id === rowId) ? { ...x, ...patch } : x)) }
+    }),
+    addHinges: (partId, at) => {
+      const { project, update } = get()
+      const part = project.parts.find((x) => x.id === partId)
+      const side = part?.type === 'wood' ? hingeSideAt(project, part, at) : null
+      const { kind, mount } = project.hinges.at(-1) ?? { kind: 'cup', mount: 'outside' }
+      const made = side && addHingeSet(project, partId, side, { kind, mount })
+      if (!made) {
+        set({ toolMiss: 'An den Kanten dieses Teils liegt kein Korpus an. Auf die Tür oder Klappe tippen, nahe an der Seite mit den Scharnieren.' })
+        return
+      }
+      update(() => made.project)
+      set({ selection: { type: 'hinge', id: made.id }, toolMiss: null })
+    },
+    patchHinge: (id, patch) => get().update((p) => {
+      const rowId = p.hinges.find((x) => x.id === id)?.row?.id
+      return { ...p, hinges: p.hinges.map((x) => (x.id === id || (rowId && x.row?.id === rowId) ? { ...x, ...patch } : x)) }
     }),
     setGlue: (key, glued) => get().update((p) => ({ ...p, glue: { ...p.glue, [key]: glued } })),
     duplicate: () => {
@@ -277,6 +298,7 @@ export const useStore = create<State>((set, get) => {
       get().update((p) => {
         if (s.type === 'screw') return { ...p, screws: p.screws.filter((x) => x.id !== s.id) }
         if (s.type === 'dowel') return { ...p, dowels: p.dowels.filter((x) => x.id !== s.id) }
+        if (s.type === 'hinge') return { ...p, hinges: p.hinges.filter((x) => x.id !== s.id) }
         return removePart(p, s.id)
       })
       set({ selection: null })

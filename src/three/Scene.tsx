@@ -3,12 +3,13 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { GizmoHelper, GizmoViewport, Grid, Html, OrbitControls, TransformControls } from '@react-three/drei'
 import { Box3, BufferGeometry, MathUtils, Quaternion, Vector3, type Group, Plane, type Object3D, type PerspectiveCamera, type Ray } from 'three'
 import { bracketById } from '../model/catalog'
+import { analyseHinge } from '../model/hinges'
 import { edgeLine, nearestEdge } from '../model/edges'
 import { dimsOf, eulerDeg, faceAt, faceFrame, matrixOf, snapDelta, worldBox } from '../model/geometry'
 import { centered, holeGroups, holeKey, holeSpan, moveHole } from '../model/rows'
 import { analyseDowel, boresOf, glueJoints, jointBehind, type Bore, type GlueJoint } from '../model/joints'
 import { analyseScrew } from '../model/screws'
-import { uid, type Dowel, type Hole, type Part, type Screw, type ScrewSpec, type Vec3, type WoodPart } from '../model/types'
+import { uid, type Dowel, type Hinge, type Hole, type Part, type Screw, type ScrewSpec, type Vec3, type WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { buildPart } from './partGeometry'
 
@@ -236,6 +237,31 @@ function DowelMesh({ dowel }: { dowel: Dowel }) {
   )
 }
 
+function HingeMesh({ hinge }: { hinge: Hinge }) {
+  const project = useStore((s) => s.project)
+  const selection = useStore((s) => s.selection)
+  const select = useStore((s) => s.select)
+  const { shapes, matrix, warnings } = useMemo(() => analyseHinge(project, hinge), [project, hinge])
+  const current = selection?.type === 'hinge' ? project.hinges.find((x) => x.id === selection.id) : undefined
+  const selected = current?.id === hinge.id
+  // Topfscharniere sitzen verdeckt hinter der Tür: ausgewählt scheinen sie samt ihrer Reihe durch
+  const shine = selected || (!!hinge.row && current?.row?.id === hinge.row.id)
+  const color = selected ? ACCENT : warnings.length ? '#d9480f' : shine ? '#58b3bd' : '#8d969e'
+  return (
+    <group matrix={matrix} matrixAutoUpdate={false} onClick={(e) => {
+      if (e.delta > 8 || marking(e)) return
+      e.stopPropagation(); select({ type: 'hinge', id: hinge.id })
+    }}>
+      {shapes.map((s, i) => (
+        <mesh key={i} position={s.at} rotation={'r' in s ? (s.axis === 'x' ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0]) : [0, 0, 0]} renderOrder={shine ? 10 : 0}>
+          {'r' in s ? <cylinderGeometry args={[s.r, s.r, s.h, 28]} /> : <boxGeometry args={s.box} />}
+          <meshStandardMaterial key={String(shine)} color={color} metalness={0.5} roughness={0.35} depthTest={!shine} transparent={shine} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
 function GlueMesh({ joint, bold }: { joint: GlueJoint; bold: boolean }) {
   const geo = useMemo(() => new BufferGeometry().setFromPoints(
     joint.polygons.flatMap((p) => p.slice(2).flatMap((_, i) => [p[0], p[i + 1], p[i + 2]]))), [joint])
@@ -289,7 +315,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
     if (marking(e)) { s.mark(part.id); return }
     const local = e.point.clone().applyMatrix4(matrixOf(part).invert())
     // Vorhandene Löcher haben Vorrang; beim Bohren nur knapp, damit dicht daneben Platz bleibt
-    const known = s.tool === 'screw' || s.tool === 'dowel' || s.tool === 'edge' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
+    const known = s.tool === 'screw' || s.tool === 'dowel' || s.tool === 'edge' || s.tool === 'hinge' ? null : holeUnder(e, s.tool === 'drill' ? 3 : 12)
     if (known) { s.select({ type: 'part', id: part.id, holeId: known.id }); return }
     if (s.tool === 'drill' && part.type === 'wood') {
       const dims = dimsOf(part, materials)
@@ -310,6 +336,8 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
       const reach = 30 * mmPerPixel(e.camera as PerspectiveCamera, e.point, height) + (milled ? Math.max(milled.size, milled.depth) : 0)
       if (distance <= reach) s.tapEdge(part.id, key)
       else useStore.setState({ toolMiss: 'Näher an einer Kante tippen.' })
+    } else if (s.tool === 'hinge') {
+      s.addHinges(part.id, local)
     } else if (s.tool === 'dowel') {
       if (part.type !== 'wood') return
       const { normal } = faceAt(part, dimsOf(part, materials), local)
@@ -349,6 +377,7 @@ function PartMesh({ part, attach, xray, blockClick, bores }: {
           selected={selection?.type === 'screw' && selection.id === s.id} />
       })}
       {project.dowels.filter((w) => w.partId === part.id).map((w) => <DowelMesh key={w.id} dowel={w} />)}
+      {project.hinges.filter((h) => h.partId === part.id).map((h) => <HingeMesh key={h.id} hinge={h} />)}
     </group>
   )
 }
@@ -378,6 +407,7 @@ function Fit({ signal }: { signal: number }) {
 
 export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: number }) {
   const dowels = useStore((s) => s.project.dowels)
+  const hinges = useStore((s) => s.project.hinges)
   const glueMap = useStore((s) => s.project.glue)
   const parts = useStore((s) => s.project.parts)
   const materials = useStore((s) => s.project.materials)
@@ -386,7 +416,7 @@ export function Scene({ xray, glue, fit }: { xray: boolean; glue: boolean; fit: 
   const alignTo = useStore((s) => s.alignTo)
   const select = useStore((s) => s.select)
   const patchPart = useStore((s) => s.patchPart)
-  const bores = useMemo(() => boresOf({ parts, materials, dowels, glue: {} }), [parts, materials, dowels])
+  const bores = useMemo(() => boresOf({ parts, materials, dowels, hinges, glue: {} }), [parts, materials, dowels, hinges])
   const glued = useMemo(() => (glue ? glueJoints({ parts, materials, dowels, glue: glueMap }).filter((j) => j.glued) : []), [glue, parts, materials, dowels, glueMap])
   const [target, setTarget] = useState<Group | null>(null)
   const gizmo = useRef<{ axis: string | null }>(null)

@@ -17,6 +17,7 @@ const TOOLS: [Tool, string, string][] = [
   ['edge', 'Fräsen', 'Kante antippen, um sie mit dem eingestellten Profil zu fräsen. Nochmal antippen nimmt sie zurück.'],
   ['screw', 'Schrauben', 'Auf ein Holzteil oder ein Winkelloch tippen. Die passende Schraube wird automatisch gewählt.'],
   ['dowel', 'Dübeln', 'Außen auf ein Teil tippen, hinter dem ein anderes anliegt. Der Dübel sitzt unsichtbar in der Fuge.'],
+  ['hinge', 'Scharniere', 'Auf die Tür oder Klappe tippen, nahe an der Seite, an der sie angeschlagen wird.'],
   ['align', 'Ausrichten', ''],
 ]
 

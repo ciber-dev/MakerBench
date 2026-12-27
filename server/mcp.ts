@@ -8,20 +8,21 @@ import { bracketById, brackets } from '../src/model/catalog'
 import { EDGE_KEYS, edgesText, routesFit, routeText, withRoute } from '../src/model/edges'
 import { emptyProject, newWood, straight } from '../src/model/demo'
 import { cutsFit, dimsOf, faceAt, faceFrame, lineConvex, matrixOf, MAX_ANGLE, sawSetting, woodConvex, worldBox } from '../src/model/geometry'
+import { addHingeSet, analyseHinge, HINGE_SIDES } from '../src/model/hinges'
 import { analyseDowel, glueJoints, jointBehind, pairKey } from '../src/model/joints'
 import { cutPlan, hardware, positions } from '../src/model/lists'
 import { overlaps, removePart } from '../src/model/parts'
 import { createRow, dowelSpan, editRow, holeGroups, holeSpan, MAX_ROW, overhangs, reanchor, reflowRows, removeRow, screwSpan, toPitch, type Span } from '../src/model/rows'
 import { analyseScrew, screwLabel } from '../src/model/screws'
-import { uid, type Dowel, type Face, type Hole, type Material, type Part, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from '../src/model/types'
+import { uid, type Dowel, type Face, type Hinge, type Hole, type Material, type Part, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from '../src/model/types'
 import { parseProject } from '../src/sync/storage'
 import { ID, type Store } from './store.ts'
 
 const INSTRUCTIONS = `MakerBench plant Holzprojekte in 3D. Maße in mm, Winkel in Grad, Preise in Euro. Weltachsen: X = rechts, Y = oben, Z = vorne; der Boden ist Y = 0.
-Holzteil: lokale Achsen X = Länge, Y = Dicke, Z = Breite, position ist die Mitte des Teils. Ohne Drehung liegt es flach. rotation [0,0,90] stellt es senkrecht (Länge nach oben), [0,90,0] legt die Länge entlang Z.
+Holzteil: lokale Achsen X = Länge, Y = Dicke, Z = Breite, position ist die Mitte des Teils. Ohne Drehung liegt es flach. rotation [0,0,90] stellt es senkrecht (Länge nach oben), [0,90,0] legt die Länge entlang Z, [90,90,0] stellt eine Tür auf (Länge nach oben, Dicke nach vorne).
 Winkel und Flachverbinder: position ist die Außenecke, Schenkel A läuft entlang +X, Schenkel B entlang +Y, die Breite liegt mittig um Z.
 Flächen eines Holzteils: top/bottom = ±Y, front/back = ±Z, start/end = Stirnseiten bei -X/+X. Punkte darauf sind u/v: u ab dem Anfang des Teils (auf Stirnseiten ab der Hinterkante), v ab der Hinterkante (auf front, back, start und end ab der Unterseite). get_part zeigt, wohin die Flächen in der Welt zeigen.
-Vorgehen: get_catalog, create_project, add_parts, dann Schrauben, Dübel und Winkel. Teile müssen bündig aneinanderliegen, damit Verbindungen halten. Zum Schluss mit get_project auf Überschneidungen und Warnungen prüfen.
+Vorgehen: get_catalog, create_project, add_parts, dann Schrauben, Dübel, Winkel und Scharniere. Teile müssen bündig aneinanderliegen, damit Verbindungen halten. Zum Schluss mit get_project auf Überschneidungen und Warnungen prüfen.
 Änderungen sind sofort auf allen Geräten sichtbar und dort mit „Rückgängig“ umkehrbar, solange das Projekt geöffnet ist.`
 
 const r = (n: number, f = 10) => Math.round(n * f) / f + 0
@@ -108,6 +109,15 @@ const describeDowels = (project: Project, dowels: Dowel[]) => byRow(dowels).map(
   }
 })
 
+const describeHinges = (project: Project, hinges: Hinge[]) => byRow(hinges).map((g) => {
+  const all = g.map((h) => analyseHinge(project, h))
+  return {
+    ids: g.map((h) => h.id), doorId: g[0].partId, bodyIds: [...new Set(all.flatMap((a) => a.body?.id ?? []))], kind: g[0].kind,
+    type: [...new Set(all.map((a) => a.title))], overlay: [...new Set(all.map((a) => a.overlay))],
+    notes: [...new Set(all.flatMap((a) => a.notes))], warnings: [...new Set(all.flatMap((a) => a.warnings))],
+  }
+})
+
 const describeOverlaps = (project: Project, ids?: Set<string>) => overlaps(project.parts, project.materials)
   .filter((o) => !ids || ids.has(o.a.id) || ids.has(o.b.id))
   .map((o) => ({ parts: [o.a, o.b].map(({ id, name }) => ({ id, name })), depth: r(o.depth) }))
@@ -115,7 +125,7 @@ const describeOverlaps = (project: Project, ids?: Set<string>) => overlaps(proje
 const describeProject = (p: Project) => ({
   id: p.id, name: p.name, kerf: p.kerf, objective: p.objective,
   parts: p.parts.map((x) => describePart(x, p)),
-  screws: describeScrews(p, p.screws), dowels: describeDowels(p, p.dowels),
+  screws: describeScrews(p, p.screws), dowels: describeDowels(p, p.dowels), hinges: describeHinges(p, p.hinges),
   contacts: glueJoints(p).map((j) => ({
     partIds: [j.a.id, j.b.id], names: [j.a.name, j.b.name], areaCm2: r(j.area / 100), dowels: j.dowels, glued: j.glued, hints: j.hints,
   })),
@@ -257,7 +267,7 @@ function build(store: Store) {
         length: x.dims.l, width: x.dims.w, thickness: x.dims.t, routedEdges: (x.parts[0].routes ?? []).filter((e) => e.edges.length).map((e) => `${routeText(e)}: ${edgesText(e.edges)}`),
         startCut: sawSetting(x.parts[0].start), endCut: sawSetting(x.parts[0].end),
       })),
-      brackets: items(hw.brackets), screws: items(hw.screws), dowels: items(hw.dowels),
+      brackets: items(hw.brackets), screws: items(hw.screws), dowels: items(hw.dowels), hinges: items(hw.hinges),
     })
   })
 
@@ -378,7 +388,7 @@ function build(store: Store) {
   })
 
   server.registerTool('add_hole', {
-    description: 'Bohrung oder Lochreihe in ein Holzteil setzen. Löcher für Dübel und Schrauben nicht extra anlegen, die ergeben sich von selbst', annotations: ADD,
+    description: 'Bohrung oder Lochreihe in ein Holzteil setzen. Löcher für Dübel, Schrauben und Scharniere nicht extra anlegen, die ergeben sich von selbst', annotations: ADD,
     inputSchema: z.object({
       projectId, ...spot, d: z.number().min(1).max(500).describe('Durchmesser'),
       depth: size.nullable().default(null).describe('null = durchgehend'),
@@ -467,6 +477,25 @@ function build(store: Store) {
     return reply(describeDowels(after, fresh(before.dowels, after.dowels)))
   })
 
+  server.registerTool('add_hinges', {
+    description: 'Tür oder Klappe mit einem Satz Scharniere anschlagen, samt Bohrungen. Die Tür liegt geschlossen vor oder bündig neben der Korpusseite, mit höchstens 5 mm Luft. Voll-, Halbaufschlag oder einliegend wird erkannt', annotations: ADD,
+    inputSchema: z.object({
+      projectId, doorId: z.string(), side: z.enum(HINGE_SIDES).describe('Schmalseite der Tür, an der die Scharniere sitzen'),
+      kind: z.enum(['cup', 'butt']).describe('Topfscharnier oder normales Scharnier mit zwei Lappen'),
+      mount: z.enum(['outside', 'between']).default('outside').describe('Nur butt: außen aufgeschraubt oder in der Fuge'),
+      count: z.number().int().min(2).max(20).optional().describe('Ohne Angabe passend zur Türhöhe'),
+      startGap: z.number().min(0).max(100_000).optional().describe('Vom Ende der Tür bis zur Mitte des ersten Scharniers'),
+      endGap: z.number().min(0).max(100_000).optional(),
+    }),
+  }, ({ projectId, doorId, side, kind, mount, ...row }) => {
+    const { before, after } = change(projectId, (p) => {
+      const made = addHingeSet(p, woodOf(p, doorId).id, side, { kind, mount }, row)
+      if (!made) throw new Error(`An der Seite ${side} liegt keine Korpusseite an.`)
+      return made.project
+    })
+    return reply(describeHinges(after, fresh(before.hinges, after.hinges)))
+  })
+
   server.registerTool('set_glue', {
     description: 'Festlegen, ob zwei sich berührende Holzteile verleimt werden. Gedübelte Verbindungen gelten ohnehin als geleimt', annotations: EDIT,
     inputSchema: z.object({ projectId, partIds: z.tuple([z.string(), z.string()]), glued: z.boolean() }),
@@ -480,10 +509,10 @@ function build(store: Store) {
   })
 
   server.registerTool('remove_items', {
-    description: 'Teile, Schrauben, Dübel, Bohrungen oder Fräsungen löschen. Mit einem Teil verschwinden auch seine Schrauben und Dübel; bei Reihen wird die ganze Reihe gelöscht', annotations: EDIT,
+    description: 'Teile, Schrauben, Dübel, Scharniere, Bohrungen oder Fräsungen löschen. Mit einem Teil verschwinden auch seine Schrauben und Dübel; bei Reihen wird die ganze Reihe gelöscht', annotations: EDIT,
     inputSchema: z.object({ projectId, ids: z.array(z.string()).min(1).max(500) }),
   }, ({ projectId, ids }) => {
-    const count = (p: Project) => ({ parts: p.parts.length, screws: p.screws.length, dowels: p.dowels.length, holes: holesOf(p).length, routes: routesOf(p).length })
+    const count = (p: Project) => ({ parts: p.parts.length, screws: p.screws.length, dowels: p.dowels.length, hinges: p.hinges.length, holes: holesOf(p).length, routes: routesOf(p).length })
     const routesOf = (p: Project) => p.parts.flatMap((x) => (x.type === 'wood' ? x.routes ?? [] : []))
     const holesOf = (p: Project) => p.parts.flatMap((x) => (x.type === 'wood' ? x.holes : []))
     const { before, after } = change(projectId, (start) => ids.reduce((p, id) => {
@@ -491,7 +520,7 @@ function build(store: Store) {
       if (routesOf(p).some((x) => x.id === id)) {
         return { ...p, parts: p.parts.map((x) => (x.type === 'wood' && x.routes ? { ...x, routes: x.routes.filter((e) => e.id !== id) } : x)) }
       }
-      const all = (q: Project) => [...q.screws, ...q.dowels, ...holesOf(q)] as { id: string; row?: Row }[]
+      const all = (q: Project) => [...q.screws, ...q.dowels, ...q.hinges, ...holesOf(q)] as { id: string; row?: Row }[]
       const item = all(p).find((x) => x.id === id)
       if (!item) {
         // Schon mit seinem Teil oder seiner Reihe verschwunden
@@ -500,12 +529,12 @@ function build(store: Store) {
       }
       if (item.row) return removeRow(p, item.row.id)
       return {
-        ...p, screws: p.screws.filter((x) => x.id !== id), dowels: p.dowels.filter((x) => x.id !== id),
+        ...p, screws: p.screws.filter((x) => x.id !== id), dowels: p.dowels.filter((x) => x.id !== id), hinges: p.hinges.filter((x) => x.id !== id),
         parts: p.parts.map((x) => (x.type === 'wood' && x.holes.some((h) => h.id === id) ? { ...x, holes: x.holes.filter((h) => h.id !== id) } : x)),
       }
     }, start))
     const a = count(before), b = count(after)
-    return reply({ removed: { parts: a.parts - b.parts, screws: a.screws - b.screws, dowels: a.dowels - b.dowels, holes: a.holes - b.holes, routes: a.routes - b.routes } })
+    return reply({ removed: { parts: a.parts - b.parts, screws: a.screws - b.screws, dowels: a.dowels - b.dowels, hinges: a.hinges - b.hinges, holes: a.holes - b.holes, routes: a.routes - b.routes } })
   })
 
   return server

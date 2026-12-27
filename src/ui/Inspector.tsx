@@ -3,11 +3,12 @@ import { bracketById, brackets } from '../model/catalog'
 import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
 import { EDGE_GROUPS, EDGE_KEYS, edgeName, edgesText, maxRoute, routeAngle, routesFit, routeText } from '../model/edges'
 import { alignedPosition, uniqueNames, type AlignMode, type AxisIndex } from '../model/align'
+import { analyseHinge, BUTT_SIZES, CUP_GAP, CUP_SIZES, hingeAxis } from '../model/hinges'
 import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
 import { centered, countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
 import { uid } from '../model/types'
-import type { BracketPart, Dowel, EdgeKey, EndCut, Face, Hole, Route, Row, Screw, Vec3, WoodPart } from '../model/types'
+import type { BracketPart, Dowel, EdgeKey, EndCut, Face, Hinge, Hole, Route, Row, Screw, Vec3, WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { Choice, nf, Num, Section, Text } from './fields'
 
@@ -359,6 +360,52 @@ function DowelInspector({ dowel }: { dowel: Dowel }) {
   )
 }
 
+function HingeInspector({ hinge }: { hinge: Hinge }) {
+  const project = useStore((s) => s.project)
+  const { patchHinge, createRow } = useStore.getState()
+  const a = analyseHinge(project, hinge)
+  const set = (p: Partial<Hinge>) => patchHinge(hinge.id, p)
+  const owner = project.parts.find((p) => p.id === hinge.partId)
+  const members = hinge.row ? project.hinges.filter((h) => h.row?.id === hinge.row!.id) : [hinge]
+  const problems = members.filter((h) => analyseHinge(project, h).warnings.length).length
+  const axis = hingeAxis(hinge), span = screwSpan(project, hinge, axis), cup = hinge.kind === 'cup'
+  return (
+    <>
+      <Section title="Scharnier">
+        <p className="big">{a.title}</p>
+        <p className="hint">{owner?.name ?? '–'} an {a.body?.name ?? 'keinem Korpus'}{cup && a.body && a.mount !== 'inset' && `, ${nf(a.overlay)} mm Aufschlag`}</p>
+        {a.warnings.map((w) => <p key={w} className="warn">{w}</p>)}
+        {a.notes.length > 0 && <ul className="notes">{a.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+      </Section>
+      <Section title="Art und Größe">
+        <Choice label="Art" value={hinge.kind} options={[['cup', 'Topfscharnier (verdeckt)'], ['butt', 'Normales Scharnier (zwei Lappen)']]}
+          onChange={(kind) => set({ kind, auto: true, cupGap: undefined })} />
+        {!cup && <Choice label="Montage" value={hinge.mount} options={[['outside', 'Außen aufgeschraubt'], ['between', 'In der Fuge eingelassen']]} onChange={(mount) => set({ mount })} />}
+        <Choice label={cup ? 'Topf' : 'Länge × Breite offen'} value={hinge.auto ? 'auto' : String(hinge.size)}
+          options={[['auto', 'Automatisch passend'], ...(cup ? CUP_SIZES.map((c): [string, string] => [String(c.d), `Ø ${c.d} mm`]) : BUTT_SIZES.map((b): [string, string] => [String(b.l), `${b.l} × ${nf(2 * b.w)} mm`]))]}
+          onChange={(v) => set(v === 'auto' ? { auto: true } : { auto: false, size: Number(v) })} />
+        {cup && a.body && <>
+          <Num label="Topfabstand (Türkante bis Topf)" min={CUP_GAP[0]} max={CUP_GAP[1]} value={a.cupGap} onChange={(cupGap) => set({ cupGap })} />
+          {hinge.cupGap !== undefined && <div className="buttons"><button onClick={() => set({ cupGap: undefined })}>Passend zum Aufschlag</button></div>}
+        </>}
+      </Section>
+      {hinge.row ? (
+        <Section title={`Reihe mit ${members.length} Scharnieren`}>
+          {problems > 0 && <p className="warn">{problems} von {members.length} Scharnieren haben Warnungen (im Modell orange).</p>}
+          <RowFields row={hinge.row} span={span} />
+          <p className="hint">Abstände bis zur Mitte des Scharniers. Für einzelne Höhen die Reihe auflösen.</p>
+        </Section>
+      ) : span && (
+        <Section title="Position">
+          <Num label={axis === 0 ? 'Vom Anfang' : 'Von Hinterkante'} min={0} max={span[1] - span[0]} value={hinge.position[axis] - span[0]}
+            onChange={(n) => set({ position: hinge.position.map((v, i) => (i === axis ? span[0] + n : v)) as Vec3 })} />
+          <div className="buttons"><button onClick={() => createRow(hinge.id, span, axis)}>Gleichmäßig verteilen</button></div>
+        </Section>
+      )}
+    </>
+  )
+}
+
 /** Alle Teile, die flächig anliegen, mit Leimschalter */
 function GlueSection({ part }: { part: WoodPart }) {
   const project = useStore((s) => s.project)
@@ -476,13 +523,14 @@ export function Inspector() {
   const part = selection?.type === 'part' ? project.parts.find((p) => p.id === selection.id) : undefined
   const screw = selection?.type === 'screw' ? project.screws.find((s) => s.id === selection.id) : undefined
   const dowel = selection?.type === 'dowel' ? project.dowels.find((s) => s.id === selection.id) : undefined
+  const hinge = selection?.type === 'hinge' ? project.hinges.find((s) => s.id === selection.id) : undefined
   const target = project.parts.find((p) => p.id === alignTo)
-  if (!part && !screw && !dowel) return null
+  if (!part && !screw && !dowel && !hinge) return null
   if (part && target) return <AlignPanel part={part} target={target} />
   return (
     <aside className="inspector">
       <header>
-        <h2>{part?.name ?? (dowel ? 'Dübel' : 'Schraube')}</h2>
+        <h2>{part?.name ?? (dowel ? 'Dübel' : hinge ? 'Scharnier' : 'Schraube')}</h2>
         <button onClick={() => select(null)} aria-label="Auswahl schließen">✕</button>
       </header>
       {part?.type === 'wood' && <WoodInspector key={part.id} part={part} />}
@@ -496,10 +544,11 @@ export function Inspector() {
       {part?.type === 'wood' && <GlueSection part={part} />}
       {part && <Placement part={part} />}
       {dowel && <DowelInspector key={dowel.id} dowel={dowel} />}
+      {hinge && <HingeInspector key={hinge.id} hinge={hinge} />}
       {screw && <ScrewInspector key={screw.id} screw={screw} />}
       <div className="buttons foot">
         {part && <button onClick={duplicate}>Duplizieren</button>}
-        <button className="danger" onClick={() => { if (part) select({ type: 'part', id: part.id }); removeSelected() }}>{screw?.row || dowel?.row ? 'Nur einzeln löschen' : 'Löschen'}</button>
+        <button className="danger" onClick={() => { if (part) select({ type: 'part', id: part.id }); removeSelected() }}>{screw?.row || dowel?.row || hinge?.row ? 'Nur einzeln löschen' : 'Löschen'}</button>
       </div>
     </aside>
   )
