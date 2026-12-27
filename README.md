@@ -46,6 +46,20 @@ Das Gerät, auf dem der Server läuft (NAS oder PC mit `npm start`), ist der gem
 
 Als App installieren und offline nutzen geht nur, wenn die App über HTTPS (oder localhost) ausgeliefert wird.
 
+## Mit Claude planen (MCP)
+
+Der Server bringt unter `/mcp` einen MCP-Server (Streamable HTTP) mit. Darüber kann Claude Projekte lesen, anlegen und ändern: Teile, Bohrungen, Schrauben, Dübel, Winkel, Leim, Stückliste und Schnittplan. Änderungen erscheinen sofort auf allen Geräten. Projekte löschen kann Claude nicht.
+
+In Claude Code einrichten (Adresse der NAS oder `localhost:5173` bei `npm start`):
+
+```bash
+claude mcp add --transport http --scope user makerbench http://<NAS-Adresse>:8090/mcp
+```
+
+Danach zum Beispiel: „Plane in MakerBench ein Regal 80 × 180 × 30 cm mit fünf Böden aus Leimholz.“
+
+Auch hier gibt es keine Anmeldung. Der Zugang funktioniert nur aus dem eigenen Netz, also nicht als Connector auf claude.ai.
+
 ## Aufbau
 
 | Ordner | Inhalt |
@@ -56,7 +70,7 @@ Als App installieren und offline nutzen geht nur, wenn die App über HTTPS (oder
 | `src/ui` | Oberfläche |
 | `src/sync` | Abgleich zwischen Gerät und Server |
 | `src/store.ts` | Zustand, Rückgängig, lokale Speicherung |
-| `server` | Projektspeicher und Auslieferung der App |
+| `server` | Projektspeicher, MCP-Server und Auslieferung der App |
 
 Maße in mm, Winkel in Grad. Lokale Achsen eines Holzteils: X = Länge, Y = Dicke, Z = Breite.
 

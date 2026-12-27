@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { brackets } from './model/catalog'
 import { demoProject, emptyProject, newWood } from './model/demo'
 import { createRow, editRow, moveHole, reanchor, reflowRows, removeRow, splitRow, type Axis, type Span } from './model/rows'
+import { removePart } from './model/parts'
 import { quatOf, eulerDeg, worldBox } from './model/geometry'
 import { uid, type Dowel, type Part, type Project, type Row, type Screw, type Vec3, type WoodPart } from './model/types'
 import { Quaternion, Vector3 } from 'three'
@@ -230,11 +231,7 @@ export const useStore = create<State>((set, get) => {
       get().update((p) => {
         if (s.type === 'screw') return { ...p, screws: p.screws.filter((x) => x.id !== s.id) }
         if (s.type === 'dowel') return { ...p, dowels: p.dowels.filter((x) => x.id !== s.id) }
-        return {
-          ...p, parts: p.parts.filter((x) => x.id !== s.id), screws: p.screws.filter((x) => x.partId !== s.id),
-          dowels: p.dowels.filter((x) => x.partId !== s.id),
-          glue: Object.fromEntries(Object.entries(p.glue).filter(([k]) => !k.split('|').includes(s.id))),
-        }
+        return removePart(p, s.id)
       })
       set({ selection: null })
     },

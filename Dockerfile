@@ -6,13 +6,14 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build && mkdir /data
 
-# Der Server nutzt nur Node-Bordmittel, node_modules wird nicht gebraucht
+# Der Server nutzt nur Node-Bordmittel, der MCP-Zugang ist gebündelt: node_modules wird nicht gebraucht
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080 MAKERBENCH_DATA=/data MAKERBENCH_CONTAINER=1
 COPY package.json ./
 COPY server ./server
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/dist-server ./dist-server
 COPY --from=build --chown=node:node /data /data
 USER node
 VOLUME /data
