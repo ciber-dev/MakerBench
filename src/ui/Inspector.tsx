@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { bracketById, brackets } from '../model/catalog'
 import { cutsFit, dimsOf, faceFrame, MAX_ANGLE, sawSetting, type Dims } from '../model/geometry'
+import { EDGE_GROUPS, EDGE_KEYS, edgeName, edgesText, maxRoute, routeAngle, routesFit, routeText } from '../model/edges'
 import { alignedPosition, uniqueNames, type AlignMode, type AxisIndex } from '../model/align'
 import { analyseDowel, DOWEL_SIZES, glueJoints } from '../model/joints'
 import { centered, countFor, dowelSpan, holeGroups, holeKey, holeSpan, MAX_ROW, maxGap, overhangs, rowSpacing, screwSpan, SHELF_PITCH, toPitch, type Axis, type Span } from '../model/rows'
 import { analyseScrew, materialOf, SCREW_SIZES, screwLabel, type Advice } from '../model/screws'
 import { uid } from '../model/types'
-import type { BracketPart, Dowel, EndCut, Face, Hole, Row, Screw, Vec3, WoodPart } from '../model/types'
+import type { BracketPart, Dowel, EdgeKey, EndCut, Face, Hole, Route, Row, Screw, Vec3, WoodPart } from '../model/types'
 import { useStore } from '../store'
 import { Choice, nf, Num, Section, Text } from './fields'
 
@@ -94,6 +95,62 @@ function RowFields({ row, span, shelf }: { row: Row; span: Span | null; shelf?: 
   )
 }
 
+function RouteSection({ part, dims }: { part: WoodPart; dims: Dims }) {
+  const { setRoute, select, removeSelected, setTool } = useStore.getState()
+  const routeId = useStore((s) => s.selection?.routeId)
+  const bit = useStore((s) => s.bit)
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { card.current?.scrollIntoView({ block: 'nearest' }) }, [routeId])
+  const routes = part.routes ?? []
+  return (
+    <Section title={`Kanten fräsen (${routes.reduce((n, r) => n + r.edges.length, 0)})`}>
+      {!routesFit(part, dims) && <p className="warn">Das Teil ist für diese Fräsungen zu klein geworden. Maße verkleinern oder Kanten abwählen.</p>}
+      {routes.map((r) => {
+        if (r.id !== routeId) {
+          return (
+            <button key={r.id} className="holeitem" onClick={() => select({ type: 'part', id: part.id, routeId: r.id })}>
+              <span>{routeText(r)}<small>{edgesText(r.edges) || 'Keine Kante gewählt'}</small></span>
+            </button>
+          )
+        }
+        const set = (p: Partial<Route>) => setRoute(part.id, { ...r, ...p })
+        const toggle = (edges: EdgeKey[]) => set({
+          edges: edges.every((k) => r.edges.includes(k)) ? r.edges.filter((k) => !edges.includes(k)) : [...new Set([...r.edges, ...edges])],
+        })
+        const all = (kind: Route['kind']) => ({ ...part, routes: routes.map((x) => (x === r ? { ...r, kind } : x)) })
+        return (
+          <div className="card active" key={r.id} ref={card}>
+            <div className="cardtitle"><b>{routeText(r)}</b><button onClick={() => select({ type: 'part', id: part.id })}>Fertig</button></div>
+            <Choice label="Profil" value={r.kind} options={[['round', 'Abrunden'], ['chamfer', 'Fasen (45°)'], ['bevel', 'Abschrägen']]}
+              onChange={(kind) => {
+                const next = { ...r, kind }, room = all(kind)
+                const size = Math.min(r.size, maxRoute(room, dims, next, 'size'))
+                set({ kind, size, depth: kind === 'bevel' ? Math.min(r.depth, maxRoute(room, dims, next, 'depth')) : size })
+              }} />
+            <div className="row2">
+              <Num label={r.kind === 'round' ? 'Radius' : r.kind === 'chamfer' ? 'Breite der Fase' : 'Breite auf der Fläche'} min={0.5}
+                max={Math.max(0.5, maxRoute(part, dims, r, 'size'))} value={r.size} onChange={(size) => set(r.kind === 'bevel' ? { size } : { size, depth: size })} />
+              {r.kind === 'bevel' && <Num label="Tiefe an der Seite" min={0.5} max={Math.max(0.5, maxRoute(part, dims, r, 'depth'))} value={r.depth} onChange={(depth) => set({ depth })} />}
+            </div>
+            {r.kind === 'bevel' && <p className="hint">Winkel zur Fläche: {nf(routeAngle(r))}°. An den senkrechten Ecken zählt die Breite auf der Vorder- oder Hinterkante.</p>}
+            <div className="buttons">
+              {EDGE_GROUPS.map((g) => <button key={g.name} aria-pressed={g.edges.every((k) => r.edges.includes(k))} onClick={() => toggle(g.edges)}>{g.name}</button>)}
+            </div>
+            <div className="edgegrid">
+              {EDGE_KEYS.map((k) => <button key={k} aria-pressed={r.edges.includes(k)} onClick={() => toggle([k])}>{edgeName(k)}</button>)}
+            </div>
+            <div className="buttons"><button className="danger" onClick={removeSelected}>Fräsung löschen</button></div>
+          </div>
+        )
+      })}
+      <div className="buttons">
+        <button onClick={() => setRoute(part.id, { id: uid(), ...bit, edges: [] })}>{routes.length ? 'Weitere Fräsung' : 'Kanten wählen'}</button>
+        <button onClick={() => setTool('edge')}>Im Modell antippen</button>
+      </div>
+    </Section>
+  )
+}
+
 function WoodInspector({ part }: { part: WoodPart }) {
   const project = useStore((s) => s.project)
   const patchPart = useStore((s) => s.patchPart)
@@ -156,6 +213,7 @@ function WoodInspector({ part }: { part: WoodPart }) {
         <p className="hint">Länge von Spitze zu Spitze gemessen.</p>
       </Section>
       <Section title="Schnitte an den Enden">{end('start', 'Anfang')}{end('end', 'Ende')}</Section>
+      <RouteSection part={part} dims={dims} />
       <Section title={`Bohrungen (${part.holes.length})`}>
         {groups.length > 0 && <p className="hint">Die Nummern stehen auch im Modell. Loch oder Nummer antippen, dann am pinken Griff verschieben.</p>}
         {groups.map(({ nr, title, hole: first, members: all }) => {

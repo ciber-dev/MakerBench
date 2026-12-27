@@ -86,6 +86,17 @@ it('ändert, richtet aus und meldet Überschneidungen', async () => {
   expect(aligned.overlaps).toEqual([])
 })
 
+it('fräst Kanten und nimmt sie zurück', async () => {
+  const { projectId, side, shelf } = await corner()
+  const edges = ['top-front', 'bottom-front']
+  const parts = await call('route_edges', { projectId, partIds: [side, shelf], edges, kind: 'round', size: 9 })
+  expect(parts.map((p: { routedEdges: { edges: string[] }[] }) => p.routedEdges[0].edges)).toEqual([edges, edges])
+  expect((await raw('route_edges', { projectId, partIds: [side], edges, kind: 'round', size: 9.5 })).error).toBe(true)
+  expect((await raw('route_edges', { projectId, partIds: [side], edges, kind: 'bevel', size: 5 })).error).toBe(true)
+  expect((await call('remove_items', { projectId, ids: [parts[0].routedEdges[0].id] })).removed.routes).toBe(1)
+  expect((await call('get_lists', { projectId })).parts).toHaveLength(2)
+})
+
 it('verschraubt Winkel, aber jedes Loch nur einmal', async () => {
   const { projectId } = await corner()
   const { parts: [b] } = await call('add_parts', { projectId, parts: [{ type: 'bracket', bracketId: 'winkel-40-15', position: [18, 409, 0] }] })

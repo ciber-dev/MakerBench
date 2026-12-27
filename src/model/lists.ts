@@ -1,6 +1,7 @@
 import { optimize, type Result } from '../optimizer/engine'
 import { bracketById } from './catalog'
 import { dimsOf, faceFrame, type Dims } from './geometry'
+import { turnEdge } from './edges'
 import { analyseDowel, boresOf, type Bore } from './joints'
 import { analyseScrew, screwLabel } from './screws'
 import type { EndCut, Material, Project, WoodPart } from './types'
@@ -9,7 +10,7 @@ export interface Position { pos: number; parts: WoodPart[]; material: Material; 
 
 /**
  * Dasselbe Werkstück kann gewendet verbaut sein. Alle vier Lagen (unverändert, um X, Y oder Z
- * gedreht) ergeben denselben Schlüssel; Schnitte und Bohrungen drehen dabei mit.
+ * gedreht) ergeben denselben Schlüssel; Schnitte, Bohrungen und Fräsungen drehen dabei mit.
  */
 function shapeKey(part: WoodPart, dims: Dims, bores: Bore[]) {
   const r = (n: number) => Math.round(n * 10) / 10 + 0
@@ -26,6 +27,7 @@ function shapeKey(part: WoodPart, dims: Dims, bores: Bore[]) {
     const turn = (v: number[]) => v.map((n, i) => r(n * sign[i]))
     return JSON.stringify([
       cut(first, sign[2], sign[1]), cut(last, sign[2], sign[1]),
+      (part.routes ?? []).flatMap((x) => x.edges.map((k) => `${turnEdge(k, sign)} ${x.kind} ${r(x.size)} ${x.kind === 'bevel' ? r(x.depth) : ''}`)).sort(),
       drills.map((d) => JSON.stringify([turn(d.at), turn(d.dir), d.rest])).sort(),
     ])
   }).sort()[0]

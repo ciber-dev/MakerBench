@@ -2,7 +2,8 @@ import { BoxGeometry, BufferGeometry, CylinderGeometry, Float32BufferAttribute, 
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { bracketById } from '../model/catalog'
-import { dimsOf, faceFrame, woodConvex } from '../model/geometry'
+import { woodSolid } from '../model/edges'
+import { dimsOf, faceFrame } from '../model/geometry'
 import type { Bore } from '../model/joints'
 import type { Material, Part } from '../model/types'
 
@@ -10,18 +11,6 @@ const evaluator = new Evaluator()
 evaluator.attributes = ['position', 'normal']
 evaluator.useGroups = false
 const UP = new Vector3(0, 1, 0)
-
-// Ecken: Bit 0 = x, Bit 1 = y, Bit 2 = z; gegen den Uhrzeigersinn von außen gesehen
-const QUADS = [[2, 6, 7, 3], [0, 1, 5, 4], [4, 5, 7, 6], [1, 0, 2, 3], [5, 1, 3, 7], [0, 4, 6, 2]]
-const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]
-
-function solid(verts: Vector3[]) {
-  const pos = QUADS.flatMap(([a, b, c, d]) => [a, b, c, a, c, d].flatMap((i) => verts[i].toArray()))
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3))
-  g.computeVertexNormals()
-  return g
-}
 
 /** Zylinder/Kegel ab `from` in Richtung `dir` */
 function drill(from: Vector3, dir: Vector3, length: number, r1: number, r2 = r1) {
@@ -58,8 +47,7 @@ export function buildPart(part: Part, materials: Material[], bores: Bore[] = [])
   }
 
   const dims = dimsOf(part, materials)
-  const { verts } = woodConvex(part, dims)
-  const lines = EDGES.flatMap(([a, b]) => [verts[a], verts[b]])
+  const { position, normal, lines, contains } = woodSolid(part, dims)
   const tools: BufferGeometry[] = []
   for (const h of part.holes) {
     const f = faceFrame(h.face, dims)
@@ -75,12 +63,17 @@ export function buildPart(part: Part, materials: Material[], bores: Bore[] = [])
       const a = (i / 24) * Math.PI * 2
       return p.clone().addScaledVector(f.u, Math.cos(a) * r).addScaledVector(f.v, Math.sin(a) * r)
     })
-    if (h.face !== 'start' && h.face !== 'end') for (let i = 0; i < 24; i++) lines.push(rim[i], rim[i + 1])
+    if (h.face !== 'start' && h.face !== 'end') for (let i = 0; i < 24; i++) {
+      // Wo die Kante weggefräst ist, gibt es auch keinen Lochrand mehr
+      if (contains(rim[i]) && contains(rim[i + 1])) lines.push(rim[i], rim[i + 1])
+    }
   }
   for (const b of bores) {
     const dir = new Vector3(...b.dir).normalize()
     tools.push(drill(new Vector3(...b.point).addScaledVector(dir, -1), dir, b.depth + 1, b.d / 2))
   }
-  const base = solid(verts)
+  const base = new BufferGeometry()
+  base.setAttribute('position', new Float32BufferAttribute(position, 3))
+  base.setAttribute('normal', new Float32BufferAttribute(normal, 3))
   return { solid: tools.length ? subtract(base, tools) : base, edges: new BufferGeometry().setFromPoints(lines) }
 }

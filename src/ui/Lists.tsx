@@ -1,6 +1,7 @@
 import { hardware, positions } from '../model/lists'
 import { analyseScrew, screwLabel } from '../model/screws'
 import { faceFrame, sawSetting } from '../model/geometry'
+import { edgesText, routeText } from '../model/edges'
 import { holeGroups } from '../model/rows'
 import { boresOf, glueJoints, type Bore } from '../model/joints'
 import type { EndCut, Face, WoodPart } from '../model/types'
@@ -51,6 +52,7 @@ export function Lists() {
   const hw = hardware(project)
   const bores = boresOf(project)
   const drill = pos.map((p) => ({ ...p, rows: drillRows(p.parts[0], bores.get(p.parts[0].id) ?? []) })).filter((p) => p.rows.length)
+  const routed = pos.flatMap((p) => (p.parts[0].routes ?? []).filter((r) => r.edges.length).map((route) => ({ ...p, route })))
   const glue = glueJoints(project).filter((j) => j.glued)
   const glueArea = glue.reduce((n, j) => n + j.area, 0)
   const pre = new Map<string, number>()
@@ -97,6 +99,15 @@ export function Lists() {
               </tr>
             )
           }))}</tbody>
+        </table></div>
+      </>}
+      {routed.length > 0 && <>
+        <h2>Kanten fräsen</h2>
+        <div className="scroll"><table>
+          <thead><tr><th>Pos.</th><th>Stück</th><th>Bezeichnung</th><th>Profil</th><th>Kanten</th></tr></thead>
+          <tbody>{routed.map(({ pos, parts, route }) => (
+            <tr key={route.id}><td><b>{pos}</b></td><td>{parts.length}</td><td>{[...new Set(parts.map((x) => x.name))].join(', ')}</td><td>{routeText(route)}</td><td>{edgesText(route.edges)}</td></tr>
+          ))}</tbody>
         </table></div>
       </>}
       {glue.length > 0 && <>

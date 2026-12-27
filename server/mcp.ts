@@ -5,6 +5,7 @@ import { Vector3 } from 'three'
 import { z } from 'zod'
 import { alignedPosition } from '../src/model/align'
 import { bracketById, brackets } from '../src/model/catalog'
+import { EDGE_KEYS, edgesText, routesFit, routeText, withRoute } from '../src/model/edges'
 import { emptyProject, newWood, straight } from '../src/model/demo'
 import { cutsFit, dimsOf, faceAt, faceFrame, lineConvex, matrixOf, MAX_ANGLE, sawSetting, woodConvex, worldBox } from '../src/model/geometry'
 import { analyseDowel, glueJoints, jointBehind, pairKey } from '../src/model/joints'
@@ -12,7 +13,7 @@ import { cutPlan, hardware, positions } from '../src/model/lists'
 import { overlaps, removePart } from '../src/model/parts'
 import { createRow, dowelSpan, editRow, holeGroups, holeSpan, MAX_ROW, overhangs, reanchor, reflowRows, removeRow, screwSpan, toPitch, type Span } from '../src/model/rows'
 import { analyseScrew, screwLabel } from '../src/model/screws'
-import { uid, type Dowel, type Face, type Hole, type Material, type Part, type Project, type Row, type Screw, type Vec3, type WoodPart } from '../src/model/types'
+import { uid, type Dowel, type Face, type Hole, type Material, type Part, type Project, type Route, type Row, type Screw, type Vec3, type WoodPart } from '../src/model/types'
 import { parseProject } from '../src/sync/storage'
 import { ID, type Store } from './store.ts'
 
@@ -73,6 +74,7 @@ const describePart = (p: Part, project: Project) => {
   const cuts = [p.start, p.end].some((c) => c.miter || c.bevel) ? { start: p.start, end: p.end } : {}
   return {
     ...base, materialId: p.materialId, length: l, width: w, thickness: t, ...cuts,
+    ...(p.routes?.length && { routedEdges: p.routes }),
     ...(p.holes.length && {
       holes: holeGroups(p).map(({ title, hole: h, members }) => ({
         ids: members.map((m) => m.id), title, face: h.face, at: members.map((m) => [m.u, m.v]), d: h.d, depth: h.depth ?? 'durchgehend', countersink: h.countersink,
@@ -142,6 +144,7 @@ function checkWood(p: Project, part: WoodPart): WoodPart {
   if (!material) throw new Error(`Material „${part.materialId}“ gibt es nicht. Vorhanden: ${p.materials.map((m) => m.id).join(', ')}`)
   if (material.kind === 'sheet' && !(part.width > 0)) throw new Error(`„${part.name}“ ist aus einer Platte und braucht width.`)
   if (!cutsFit(part, dimsOf(part, p.materials))) throw new Error(`„${part.name}“ ist zu kurz für diese Schrägen.`)
+  if (!routesFit(part, dimsOf(part, p.materials))) throw new Error(`„${part.name}“ ist zu klein für seine gefrästen Kanten.`)
   return part
 }
 
@@ -251,7 +254,8 @@ function build(store: Store) {
     return reply({
       parts: positions(p).map((x) => ({
         pos: x.pos, count: x.parts.length, names: [...new Set(x.parts.map((y) => y.name))], material: x.material.name,
-        length: x.dims.l, width: x.dims.w, thickness: x.dims.t, startCut: sawSetting(x.parts[0].start), endCut: sawSetting(x.parts[0].end),
+        length: x.dims.l, width: x.dims.w, thickness: x.dims.t, routedEdges: (x.parts[0].routes ?? []).filter((e) => e.edges.length).map((e) => `${routeText(e)}: ${edgesText(e.edges)}`),
+        startCut: sawSetting(x.parts[0].start), endCut: sawSetting(x.parts[0].end),
       })),
       brackets: items(hw.brackets), screws: items(hw.screws), dowels: items(hw.dowels),
     })
@@ -392,6 +396,27 @@ function build(store: Store) {
     return reply(describePart(partOf(after, partId), after))
   })
 
+  server.registerTool('route_edges', {
+    description: 'Kanten von Holzteilen fräsen: abrunden, 45°-Fase oder Schräge. Ersetzt ein vorhandenes Profil auf diesen Kanten. Rückgängig mit remove_items und der id aus routedEdges', annotations: EDIT,
+    inputSchema: z.object({
+      projectId, partIds: z.array(z.string()).min(1).max(200),
+      edges: z.array(z.enum(EDGE_KEYS)).min(1).describe('Kante zwischen zwei Flächen, z. B. top-front'),
+      kind: z.enum(['round', 'chamfer', 'bevel']).describe('Abrunden, Fase 45°, Schräge mit eigenem Winkel'),
+      size: z.number().min(0.5).max(200).describe('Radius bzw. Breite auf der zuerst genannten Fläche der Kante'),
+      depth: z.number().min(0.5).max(200).optional().describe('Pflicht bei bevel: Maß auf der zweiten Fläche'),
+    }),
+  }, ({ projectId, partIds, edges, kind, size, depth }) => {
+    if (kind === 'bevel' && !depth) throw new Error('Eine Schräge braucht depth.')
+    const ids = new Set(partIds)
+    const { after } = change(projectId, (p) => [...ids].reduce((p, id) => {
+      const part = woodOf(p, id)
+      const route: Route = { id: uid(), kind, size, depth: kind === 'bevel' ? depth! : size, edges: [...new Set(edges)] }
+      const next = checkWood(p, withRoute(part, route))
+      return { ...p, parts: p.parts.map((x) => (x === part ? next : x)) }
+    }, p))
+    return reply(after.parts.filter((x) => ids.has(x.id)).map((x) => describePart(x, after)))
+  })
+
   server.registerTool('add_screws', {
     description: 'Von einer Fläche aus durch ein Holzteil ins dahinterliegende Teil schrauben, einzeln oder als Reihe. Ohne size wird die empfohlene Größe verwendet', annotations: ADD,
     inputSchema: z.object({
@@ -455,18 +480,22 @@ function build(store: Store) {
   })
 
   server.registerTool('remove_items', {
-    description: 'Teile, Schrauben, Dübel oder Bohrungen löschen. Mit einem Teil verschwinden auch seine Schrauben und Dübel; bei Reihen wird die ganze Reihe gelöscht', annotations: EDIT,
+    description: 'Teile, Schrauben, Dübel, Bohrungen oder Fräsungen löschen. Mit einem Teil verschwinden auch seine Schrauben und Dübel; bei Reihen wird die ganze Reihe gelöscht', annotations: EDIT,
     inputSchema: z.object({ projectId, ids: z.array(z.string()).min(1).max(500) }),
   }, ({ projectId, ids }) => {
-    const count = (p: Project) => ({ parts: p.parts.length, screws: p.screws.length, dowels: p.dowels.length, holes: holesOf(p).length })
+    const count = (p: Project) => ({ parts: p.parts.length, screws: p.screws.length, dowels: p.dowels.length, holes: holesOf(p).length, routes: routesOf(p).length })
+    const routesOf = (p: Project) => p.parts.flatMap((x) => (x.type === 'wood' ? x.routes ?? [] : []))
     const holesOf = (p: Project) => p.parts.flatMap((x) => (x.type === 'wood' ? x.holes : []))
     const { before, after } = change(projectId, (start) => ids.reduce((p, id) => {
       if (p.parts.some((x) => x.id === id)) return removePart(p, id)
-      const all = (q: Project) => [...q.screws, ...q.dowels, ...holesOf(q)]
+      if (routesOf(p).some((x) => x.id === id)) {
+        return { ...p, parts: p.parts.map((x) => (x.type === 'wood' && x.routes ? { ...x, routes: x.routes.filter((e) => e.id !== id) } : x)) }
+      }
+      const all = (q: Project) => [...q.screws, ...q.dowels, ...holesOf(q)] as { id: string; row?: Row }[]
       const item = all(p).find((x) => x.id === id)
       if (!item) {
         // Schon mit seinem Teil oder seiner Reihe verschwunden
-        if (all(start).some((x) => x.id === id)) return p
+        if ([...all(start), ...routesOf(start)].some((x) => x.id === id)) return p
         throw new Error(`„${id}“ gibt es in diesem Projekt nicht.`)
       }
       if (item.row) return removeRow(p, item.row.id)
@@ -476,7 +505,7 @@ function build(store: Store) {
       }
     }, start))
     const a = count(before), b = count(after)
-    return reply({ removed: { parts: a.parts - b.parts, screws: a.screws - b.screws, dowels: a.dowels - b.dowels, holes: a.holes - b.holes } })
+    return reply({ removed: { parts: a.parts - b.parts, screws: a.screws - b.screws, dowels: a.dowels - b.dowels, holes: a.holes - b.holes, routes: a.routes - b.routes } })
   })
 
   return server
