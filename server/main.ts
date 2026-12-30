@@ -1,9 +1,10 @@
-import { accessSync, constants, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { accessSync, constants, createReadStream, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createApi } from './api.ts'
+import { dropRoot } from './privileges.ts'
 import { openStore } from './store.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -21,11 +22,14 @@ if (!existsSync(join(dist, 'index.html')) || !existsSync(mcpFile)) {
   console.error('Die App ist noch nicht gebaut. Bitte zuerst „npm run build“ ausführen.')
   process.exit(1)
 }
+dropRoot(data)
 try {
   mkdirSync(data, { recursive: true })
   accessSync(data, constants.R_OK | constants.W_OK)
+  // Bei ACLs einer NAS sagt accessSync mitunter ja, obwohl das Lesen scheitert
+  readdirSync(data)
 } catch {
-  console.error(`Keine Schreibrechte für den Projektordner ${data} (Benutzer ${process.getuid?.()}:${process.getgid?.()}). In Docker PUID/PGID in der .env anpassen.`)
+  console.error(`Keine Lese- und Schreibrechte für den Projektordner ${data} (Benutzer ${process.getuid?.()}:${process.getgid?.()}). In Docker PUID/PGID in der .env anpassen.`)
   process.exit(1)
 }
 const store = openStore(data)

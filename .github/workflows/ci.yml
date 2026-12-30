@@ -52,8 +52,9 @@ jobs:
 
       - name: Container starten und prüfen
         run: |
-          mkdir data
-          docker run -d --name test --init --user "$(id -u):$(id -g)" -p 8090:8080 -v "$PWD/data:/data" makerbench:test
+          # Fremder Besitzer wie auf einer NAS: der Container muss sich den Ordner selbst übergeben
+          sudo install -d -o root -g root -m 700 data
+          docker run -d --name test --init -e PUID="$(id -u)" -e PGID="$(id -g)" -p 8090:8080 -v "$PWD/data:/data" makerbench:test
           trap 'docker logs test' EXIT
           for i in $(seq 20); do curl -fs http://localhost:8090/api/projects && break; sleep 1; done
           curl -fsS http://localhost:8090/ | grep -q '<title>MakerBench</title>'
@@ -61,6 +62,7 @@ jobs:
             -d '{"baseRev":0,"project":{"id":"ci","name":"CI","parts":[]}}' http://localhost:8090/api/projects/ci
           curl -fsS -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}' http://localhost:8090/mcp | grep -q 'CI'
+          test "$(stat -c %u data/ci.json)" = "$(id -u)"
           docker restart test
           for i in $(seq 20); do curl -fs http://localhost:8090/api/projects/ci | grep -q '"name":"CI"' && exit 0; sleep 1; done
           echo 'Projekt hat den Neustart nicht überstanden'; exit 1

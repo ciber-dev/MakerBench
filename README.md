@@ -24,7 +24,7 @@ mkdir -p data
 docker compose up -d
 ```
 
-Danach auf allen Geräten `http://<NAS-Adresse>:8090` öffnen. Die Projekte liegen in `data/` und überstehen Updates.
+Danach auf allen Geräten `http://<NAS-Adresse>:8090` öffnen. Die Projekte liegen in `data/` und überstehen Updates. Der Container startet als root, übergibt den Datenordner samt Inhalt an `PUID:PGID` und läuft dann als dieser Benutzer. In der `compose.yaml` daher kein `user:` setzen.
 
 Aktualisieren: `docker compose pull && docker compose up -d`. Für eine ältere Fassung `MAKERBENCH_VERSION` in der `.env` setzen.
 
